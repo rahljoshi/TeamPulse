@@ -45,7 +45,7 @@ Migrations will use **Flyway** (PLAN.md allows Flyway or Liquibase).
 
 ## D5 — Local Postgres user is `teampulse`
 
-One Postgres 16 instance, database `teampulse`, login user **`teampulse`** (not `postgres`). Schemas: `identity`, `habit`, `challenge`, `tracking`, `notification`. Auth is `trust` on the published port, so the compose file has no password. JDBC locally: `jdbc:postgresql://localhost:5432/teampulse` with username `teampulse` and an empty password. This is local-only. Per-service database roles and Secrets Manager credentials arrive with Terraform.
+One Postgres 16 instance, database `teampulse`, login user **`teampulse`** (not `postgres`). Schemas: `identity`, `habit`, `challenge`, `tracking`, `notification`. Auth is `trust` on the published port, so the compose file has no password. JDBC locally: `jdbc:postgresql://localhost:5433/teampulse` with username `teampulse` and an empty password. Host port **5433** maps to container port 5432 so it does not collide with a Windows PostgreSQL already bound to 5432. This is local-only. Per-service database roles and Secrets Manager credentials arrive with Terraform.
 
 Insight Service has no schema (it uses DynamoDB).
 
@@ -113,3 +113,13 @@ Assumptions:
 - Admin routes are `ADMIN` only, enforced by the filter chain and `@PreAuthorize`. Managers and employees receive 403. `/admin/users` is identity administration, not wellness data.
 - Flyway owns the `identity` schema. Hibernate `ddl-auto` is `validate`.
 - OpenAPI for this service waits until the API doc pass. No refresh-token, profile, or password-change endpoints.
+
+D15 supersedes the cookie `Secure` flag, the ephemeral signing key, and unconditional seeding.
+
+## D15 — Phase 1 follow-up
+
+- Compose publishes Postgres on host port **5433** (container port stays 5432). Identity's JDBC URL uses `localhost:5433` and user `teampulse`. A local Windows `postgres.exe` already owns 5432.
+- The access cookie is always `HttpOnly`, `Secure`, and `SameSite=Lax`. Logout sends the same attributes with `Max-Age=0`. Browsers on plain `http://localhost` will not store a `Secure` cookie; curl and HTTPS will. That is accepted so the cookie matches the deployment rule.
+- The process does not generate an RSA key. It loads PKCS#8 PEM from `IDENTITY_JWT_PRIVATE_KEY_PEM`, or else from `teampulse.security.private-key-location`. The dev profile points at `classpath:dev/identity-jwt-private.pem`. That file is a local development key only. Any other profile must set the environment variable (Secrets Manager in AWS). An inline PEM wins over the file.
+- Flyway seed (`V2__Seed`) is on the Flyway location list only in the `dev` profile. The default profile migrates the schema and leaves `users` empty. Local runs that need the demo accounts use `--spring.profiles.active=dev`.
+- Employee and manager tokens include `sub`, `role`, and `teamId`. An admin token includes `sub` and `role` and omits `teamId` because the admin has no team. `GET /admin/users` with an admin token stays 200. Failed logins still log one JSON line with `AuthFailure` and no password.

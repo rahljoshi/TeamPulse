@@ -9,12 +9,16 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.nimbusds.jose.crypto.RSASSAVerifier;
+import com.nimbusds.jwt.SignedJWT;
+import com.teampulse.identity.config.JwtKeyMaterial;
 import com.teampulse.identity.seed.SeedCatalog;
 import com.teampulse.identity.seed.SeedCredentials;
 import com.teampulse.identity.team.TeamRepository;
 import com.teampulse.identity.user.UserRepository;
 import com.teampulse.security.Role;
 import jakarta.servlet.http.Cookie;
+import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -22,6 +26,7 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
@@ -33,6 +38,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 
 @SpringBootTest
 @AutoConfigureMockMvc
+@ActiveProfiles("dev")
 @Transactional
 @Testcontainers
 class IdentityIntegrationTest {
@@ -97,8 +103,14 @@ class IdentityIntegrationTest {
             .andReturn();
 
     String setCookie = login.getResponse().getHeader(HttpHeaders.SET_COOKIE);
-    assertThat(setCookie).contains("tp_access=").contains("HttpOnly").contains("SameSite=Lax");
+    assertSessionCookie(setCookie, false);
     String token = json.readTree(login.getResponse().getContentAsString()).get("token").asText();
+    SignedJWT jwt = SignedJWT.parse(token);
+    assertThat(jwt.verify(new RSASSAVerifier(devKey().publicKey()))).isTrue();
+    assertThat(jwt.getJWTClaimsSet().getSubject()).isEqualTo(SeedCatalog.userId(11).toString());
+    assertThat(jwt.getJWTClaimsSet().getStringClaim("role")).isEqualTo("EMPLOYEE");
+    assertThat(jwt.getJWTClaimsSet().getStringClaim("teamId"))
+        .isEqualTo(SeedCatalog.TEAM_ALPHA.toString());
 
     mockMvc
         .perform(get("/auth/me").header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
@@ -245,7 +257,13 @@ class IdentityIntegrationTest {
         .andExpect(status().isNoContent())
         .andExpect(
             header()
-                .string(HttpHeaders.SET_COOKIE, org.hamcrest.Matchers.containsString("Max-Age=0")));
+                .string(
+                    HttpHeaders.SET_COOKIE,
+                    org.hamcrest.Matchers.allOf(
+                        org.hamcrest.Matchers.containsString("Max-Age=0"),
+                        org.hamcrest.Matchers.containsString("HttpOnly"),
+                        org.hamcrest.Matchers.containsString("Secure"),
+                        org.hamcrest.Matchers.containsString("SameSite=Lax"))));
   }
 
   private String tokenFor(String email) throws Exception {
@@ -269,5 +287,19 @@ class IdentityIntegrationTest {
     int equals = setCookie.indexOf('=');
     int semi = setCookie.indexOf(';');
     return setCookie.substring(equals + 1, semi);
+  }
+
+  private static void assertSessionCookie(String setCookie, boolean cleared) {
+    assertThat(setCookie).contains("tp_access=", "HttpOnly", "Secure", "SameSite=Lax");
+    if (cleared) {
+      assertThat(setCookie).contains("Max-Age=0");
+    }
+  }
+
+  private static JwtKeyMaterial devKey() throws Exception {
+    try (var pem =
+        IdentityIntegrationTest.class.getResourceAsStream("/dev/identity-jwt-private.pem")) {
+      return JwtKeyMaterial.fromPrivatePem(new String(pem.readAllBytes(), StandardCharsets.UTF_8));
+    }
   }
 }

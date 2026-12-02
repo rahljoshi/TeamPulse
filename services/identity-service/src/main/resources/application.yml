@@ -5,7 +5,7 @@ server:
 
 spring:
   datasource:
-    url: jdbc:postgresql://localhost:5432/teampulse
+    url: jdbc:postgresql://localhost:5433/teampulse
     username: teampulse
     password: ${POSTGRES_PASSWORD:}
   jpa:
@@ -18,11 +18,11 @@ spring:
     schemas: identity
     default-schema: identity
     create-schemas: true
-    locations: classpath:db/migration,classpath:com/teampulse/identity/seed
+    locations: classpath:db/migration
 
 teampulse:
   security:
     cookie-name: tp_access
-    cookie-secure: false
+    cookie-secure: true
     cookie-path: /
     access-token-ttl: 15m

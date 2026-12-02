@@ -1,0 +1,7 @@
+spring:
+  flyway:
+    locations: classpath:db/migration,classpath:com/teampulse/identity/seed
+
+teampulse:
+  security:
+    private-key-location: classpath:dev/identity-jwt-private.pem

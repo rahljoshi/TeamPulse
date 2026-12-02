@@ -4,7 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.when;
 
-import com.teampulse.identity.config.JwtKeyMaterial;
 import com.teampulse.identity.user.UserEntity;
 import com.teampulse.identity.user.UserRepository;
 import com.teampulse.identity.web.ApiException;
@@ -35,7 +34,7 @@ class AuthServiceTest {
   @BeforeEach
   void setUp() {
     JwtIssuer issuer =
-        new JwtIssuer(JwtKeyMaterial.ephemeral(), Clock.systemUTC(), Duration.ofMinutes(15));
+        new JwtIssuer(TestKeys.generate(), Clock.systemUTC(), Duration.ofMinutes(15));
     service = new AuthService(users, encoder, issuer);
   }
 

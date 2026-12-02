@@ -17,7 +17,7 @@ import org.junit.jupiter.api.Test;
 class JwtIssuerTest {
 
   private final Instant now = Instant.parse("2026-12-02T12:00:00Z");
-  private final JwtKeyMaterial keys = JwtKeyMaterial.ephemeral();
+  private final JwtKeyMaterial keys = TestKeys.generate();
   private final JwtIssuer issuer =
       new JwtIssuer(keys, Clock.fixed(now, ZoneOffset.UTC), Duration.ofMinutes(15));
 

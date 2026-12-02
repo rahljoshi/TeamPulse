@@ -3,8 +3,6 @@ package com.teampulse.identity.config;
 import com.teampulse.security.PemKeys;
 import java.security.GeneralSecurityException;
 import java.security.KeyFactory;
-import java.security.KeyPair;
-import java.security.KeyPairGenerator;
 import java.security.interfaces.RSAPrivateCrtKey;
 import java.security.interfaces.RSAPrivateKey;
 import java.security.interfaces.RSAPublicKey;
@@ -22,15 +20,15 @@ public final class JwtKeyMaterial {
     this.privateKey = privateKey;
   }
 
-  public static JwtKeyMaterial ephemeral() {
-    try {
-      KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
-      generator.initialize(2048);
-      KeyPair pair = generator.generateKeyPair();
-      return new JwtKeyMaterial((RSAPublicKey) pair.getPublic(), (RSAPrivateKey) pair.getPrivate());
-    } catch (GeneralSecurityException ex) {
-      throw new IllegalStateException("Could not generate RSA key", ex);
+  public static JwtKeyMaterial loadConfigured(String pem, String locationPem) {
+    if (pem != null && !pem.isBlank()) {
+      return fromPrivatePem(pem);
     }
+    if (locationPem != null && !locationPem.isBlank()) {
+      return fromPrivatePem(locationPem);
+    }
+    throw new IllegalStateException(
+        "Set IDENTITY_JWT_PRIVATE_KEY_PEM or teampulse.security.private-key-location");
   }
 
   public static JwtKeyMaterial fromPrivatePem(String pem) {
