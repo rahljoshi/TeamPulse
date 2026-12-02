@@ -18,7 +18,6 @@ import com.teampulse.identity.team.TeamRepository;
 import com.teampulse.identity.user.UserRepository;
 import com.teampulse.security.Role;
 import jakarta.servlet.http.Cookie;
-import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -54,6 +53,8 @@ class IdentityIntegrationTest {
     registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
     registry.add("spring.datasource.username", POSTGRES::getUsername);
     registry.add("spring.datasource.password", POSTGRES::getPassword);
+    registry.add(
+        "teampulse.security.private-key-location", () -> DevPrivateKey.path().toUri().toString());
   }
 
   @Autowired private MockMvc mockMvc;
@@ -296,10 +297,7 @@ class IdentityIntegrationTest {
     }
   }
 
-  private static JwtKeyMaterial devKey() throws Exception {
-    try (var pem =
-        IdentityIntegrationTest.class.getResourceAsStream("/dev/identity-jwt-private.pem")) {
-      return JwtKeyMaterial.fromPrivatePem(new String(pem.readAllBytes(), StandardCharsets.UTF_8));
-    }
+  private static JwtKeyMaterial devKey() {
+    return JwtKeyMaterial.fromPrivatePem(DevPrivateKey.pem());
   }
 }

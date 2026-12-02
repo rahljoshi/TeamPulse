@@ -4,4 +4,5 @@ spring:
 
 teampulse:
   security:
-    private-key-location: classpath:dev/identity-jwt-private.pem
+    # Repo-root relative. Run the service with the repository as the working directory.
+    private-key-location: file:dev-keys/identity-jwt-private.pem

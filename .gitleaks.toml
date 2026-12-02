@@ -1,0 +1,12 @@
+# Allowlist for the single local-only Identity signing key.
+# Production sets IDENTITY_JWT_PRIVATE_KEY_PEM and does not use this file.
+# https://github.com/gitleaks/gitleaks
+
+title = "TeamPulse"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Dev-only Identity JWT private key. The dev profile reads dev-keys/identity-jwt-private.pem. No other private key is allowed."
+paths = ['''(^|/)dev-keys/identity-jwt-private\.pem$''']
