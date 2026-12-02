@@ -69,7 +69,9 @@ Compose uses `localstack/localstack:4` with `dynamodb,events,sqs,lambda,secretsm
 
 ## D8 — Git, hooks, and commits
 
-The workspace is not a git repository. PLAN.md section 8.5 says the one-time `git init`, remote, branch, and `git config core.hooksPath .githooks` are run by the owner before Phase 0. This phase does not initialize git, does not change git config, and does not commit. The pre-push hook file is in the tree for that setup. The phase commit, tag `phase-0`, and push happen after you say "next", once the repo and branch exist.
+Superseded. The repo, the remote, branch `feature/teampulse-build`, and the phase tags exist. `git config` is still untouched, so `.githooks/pre-push` is present and not enabled.
+
+Historical: at Phase 0 the workspace was not a git repository. PLAN.md section 8.5 says the one-time `git init`, remote, branch, and `git config core.hooksPath .githooks` are run by the owner. That phase did not initialize git, did not change git config, and did not commit.
 
 ## D9 — Docker is not installed here
 
@@ -82,10 +84,6 @@ Historical for the Phase 0 session: Docker was not on PATH then. Docker is insta
 ## D11 — Contract lint uses Node
 
 `make lint` / `make verify` run `node scripts/validate-contracts.mjs`, which checks that each schema parses, is strict, and has the required fields from D7. Python 3.12 is installed; contract lint stays on Node so CI does not need Python.
-
-## D12 — `PLAN.md.md` kept
-
-`PLAN.md` is the file the layout specifies. `PLAN.md.md` was already in the workspace and is left in place so the original paste is not deleted.
 
 ## D13 — CI skeleton scope
 
@@ -119,7 +117,23 @@ D15 supersedes the cookie `Secure` flag, the ephemeral signing key, and uncondit
 ## D15 — Phase 1 follow-up
 
 - Compose publishes Postgres on host port **5433** (container port stays 5432). Identity's JDBC URL uses `localhost:5433` and user `teampulse`. A local Windows `postgres.exe` already owns 5432.
-- The access cookie is always `HttpOnly`, `Secure`, and `SameSite=Lax`. Logout sends the same attributes with `Max-Age=0`. Browsers on plain `http://localhost` will not store a `Secure` cookie; curl and HTTPS will. That is accepted so the cookie matches the deployment rule.
+- The access cookie is always `HttpOnly`, `Secure`, and `SameSite=Lax`. Logout sends the same attributes with `Max-Age=0`. Chrome, Edge, and Firefox accept a `Secure` cookie on `http://localhost`. Safari does not.
 - The process does not generate an RSA key. It loads PKCS#8 PEM from `IDENTITY_JWT_PRIVATE_KEY_PEM`, or else from `teampulse.security.private-key-location`. The dev profile points at `classpath:dev/identity-jwt-private.pem`. That file is a local development key only. Any other profile must set the environment variable (Secrets Manager in AWS). An inline PEM wins over the file.
 - Flyway seed (`V2__Seed`) is on the Flyway location list only in the `dev` profile. The default profile migrates the schema and leaves `users` empty. Local runs that need the demo accounts use `--spring.profiles.active=dev`.
 - Employee and manager tokens include `sub`, `role`, and `teamId`. An admin token includes `sub` and `role` and omits `teamId` because the admin has no team. `GET /admin/users` with an admin token stays 200. Failed logins still log one JSON line with `AuthFailure` and no password.
+
+## D16 — Team membership comes from the JWT
+
+Services other than Identity authorize team membership from the JWT `teamId` claim only. They do not call Identity and do not read the `identity` schema. A missing or blank `teamId` means the caller has no team. Team-scoped rows stay hidden, and the claim is read without a null-pointer exception.
+
+Identity is the only writer of that membership. Its admin API keeps `users.team_id` and `teams.manager_id` consistent:
+
+- Creating a `MANAGER` with a `teamId` sets that team's `manager_id` to the new user. The team must not already have a manager.
+- Creating a team with a `managerId` sets that user's `team_id` to the new team. The user must already have role `MANAGER` and must not already belong to a team.
+- An employee gets `team_id` only. An admin has a null `team_id` and is never a `manager_id`.
+
+This supersedes the D14 note that `POST /admin/teams` leaves the manager user's `team_id` unchanged.
+
+## D17 — GET does not change state
+
+No GET endpoint may insert, update, or delete persisted state. Changes go through POST, PATCH, PUT, or DELETE.
