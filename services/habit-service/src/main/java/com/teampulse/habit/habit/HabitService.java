@@ -32,15 +32,12 @@ public class HabitService {
     Boolean archived = archivedFlag(status);
     String activity = blankToNull(activityType);
     String query = blankToNull(q);
-    List<HabitEntity> visible =
-        user.teamId() == null
-            ? habits.findByOwnerIdOrderByCreatedAtAsc(user.id())
-            : habits.findVisible(user.id(), user.teamId());
+    List<HabitEntity> visible = visibleHabits(user, query);
     return visible.stream()
         .filter(
             habit ->
                 habit.getVisibility() != Visibility.PRIVATE || habit.getOwnerId().equals(user.id()))
-        .filter(habit -> matches(habit, activity, archived, from, to, query))
+        .filter(habit -> matches(habit, activity, archived, from, to))
         .map(
             habit ->
                 habit.getOwnerId().equals(user.id())
@@ -68,9 +65,17 @@ public class HabitService {
     return HabitResponse.full(habits.save(habit));
   }
 
+  @Transactional(readOnly = true)
+  public HabitResponse get(AuthenticatedUser user, UUID id) {
+    HabitEntity habit = visible(user, id);
+    return habit.getOwnerId().equals(user.id())
+        ? HabitResponse.full(habit)
+        : HabitResponse.titleOnly(habit);
+  }
+
   @Transactional
   public HabitResponse update(AuthenticatedUser user, UUID id, UpdateHabitRequest request) {
-    HabitEntity habit = owned(user, id);
+    HabitEntity habit = writable(user, id);
     if (request.title() != null) {
       if (request.title().isBlank()) {
         throw new ApiException(HttpStatus.BAD_REQUEST, "validation");
@@ -105,25 +110,61 @@ public class HabitService {
 
   @Transactional
   public void delete(AuthenticatedUser user, UUID id) {
-    habits.delete(owned(user, id));
+    habits.delete(writable(user, id));
   }
 
-  private HabitEntity owned(AuthenticatedUser user, UUID id) {
-    HabitEntity habit =
-        habits.findById(id).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "not_found"));
+  private List<HabitEntity> visibleHabits(AuthenticatedUser user, String query) {
+    if (query == null) {
+      return user.teamId() == null
+          ? habits.findByOwnerIdOrderByCreatedAtAsc(user.id())
+          : habits.findVisible(user.id(), user.teamId());
+    }
+    return habits.findVisibleMatching(user.id(), user.teamId(), likePattern(query));
+  }
+
+  private HabitEntity visible(AuthenticatedUser user, UUID id) {
+    HabitEntity habit = habits.findById(id).orElseThrow(HabitService::notFound);
+    if (!canSee(user, habit)) {
+      throw notFound();
+    }
+    return habit;
+  }
+
+  private HabitEntity writable(AuthenticatedUser user, UUID id) {
+    HabitEntity habit = visible(user, id);
     if (!habit.getOwnerId().equals(user.id())) {
       throw new ApiException(HttpStatus.FORBIDDEN, "forbidden");
     }
     return habit;
   }
 
+  private static boolean canSee(AuthenticatedUser user, HabitEntity habit) {
+    if (habit.getOwnerId().equals(user.id())) {
+      return true;
+    }
+    return habit.getVisibility() == Visibility.TEAM
+        && user.teamId() != null
+        && user.teamId().equals(habit.getTeamId());
+  }
+
+  private static ApiException notFound() {
+    return new ApiException(HttpStatus.NOT_FOUND, "not_found");
+  }
+
+  static String likePattern(String q) {
+    StringBuilder escaped = new StringBuilder();
+    for (int i = 0; i < q.length(); i++) {
+      char c = q.charAt(i);
+      if (c == '!' || c == '\\' || c == '%' || c == '_') {
+        escaped.append('!');
+      }
+      escaped.append(Character.toLowerCase(c));
+    }
+    return "%" + escaped + "%";
+  }
+
   private static boolean matches(
-      HabitEntity habit,
-      String activityType,
-      Boolean archived,
-      LocalDate from,
-      LocalDate to,
-      String q) {
+      HabitEntity habit, String activityType, Boolean archived, LocalDate from, LocalDate to) {
     if (activityType != null && !habit.getActivityType().equalsIgnoreCase(activityType)) {
       return false;
     }
@@ -134,11 +175,7 @@ public class HabitService {
     if (from != null && created.isBefore(from)) {
       return false;
     }
-    if (to != null && created.isAfter(to)) {
-      return false;
-    }
-    return q == null
-        || habit.getTitle().toLowerCase(Locale.ROOT).contains(q.toLowerCase(Locale.ROOT));
+    return to == null || !created.isAfter(to);
   }
 
   private static Boolean archivedFlag(String status) {

@@ -159,3 +159,13 @@ Assumptions:
 - The service validates tokens with `common-security` from the cookie or the Authorization header. Local config uses the Identity JWKS URL. Tests supply `teampulse.security.public-key-pem` and do not call Identity.
 - Seed rows copy the Identity user and team UUIDs. The habit module does not depend on the identity module. The seed runs only under the `dev` profile.
 - Habit has no foreign key into the `identity` schema.
+
+D19 supersedes the notes that there is no `GET /habits/{id}` and that every non-owner PATCH or DELETE is 403.
+
+## D19 — Phase 2 follow-up
+
+- `GET /habits/{id}` returns the caller's own habit in full. A same-team `TEAM` habit owned by someone else returns 200 with `id`, `title`, `visibility`, and `teamId` only. PATCH and DELETE of that habit return 403.
+- A missing id, someone else's `PRIVATE` habit, and a `TEAM` habit from another team all return 404 with the body `{"error":"not_found"}`. The same method builds that error for "does not exist" and "not visible", so the bodies match. This applies to GET, PATCH, and DELETE, including MANAGER and ADMIN.
+- `GET /habits` returns a JSON array of the visible rows. It has no `total`, page count, or `hasMore`. `page` and `sort` are not bound, so they cannot change which rows are returned or reveal a hidden habit.
+- `q` is a parameterized `LIKE`, with escape character `!`, applied in the same query as the visibility predicate. `\`, `%`, `_`, and `!` in `q` are escaped and matched literally.
+- Authorization uses the JWT `teamId` claim. That claim can be up to 15 minutes stale after an admin moves a user. This is an accepted trade-off: services do not call Identity on each request, and the access token TTL is 15 minutes.

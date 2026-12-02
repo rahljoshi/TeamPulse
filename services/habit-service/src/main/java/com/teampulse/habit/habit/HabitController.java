@@ -40,6 +40,11 @@ public class HabitController {
     return habits.list(user, activityType, status, from, to, q);
   }
 
+  @GetMapping("/{id}")
+  public HabitResponse get(@CurrentUser AuthenticatedUser user, @PathVariable UUID id) {
+    return habits.get(user, id);
+  }
+
   @PostMapping
   @ResponseStatus(HttpStatus.CREATED)
   public HabitResponse create(
