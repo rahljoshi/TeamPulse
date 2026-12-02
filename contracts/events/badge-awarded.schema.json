@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "badge-awarded.schema.json",
+  "title": "BadgeAwarded",
+  "description": "EventBridge detail for source teampulse.processor, detail-type BadgeAwarded.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["userId", "badgeCode", "awardedAt"],
+  "properties": {
+    "userId": { "type": "string", "format": "uuid", "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$" },
+    "badgeCode": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "awardedAt": { "type": "string", "format": "date-time" }
+  }
+}

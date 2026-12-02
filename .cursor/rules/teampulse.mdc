@@ -1,0 +1,14 @@
+---
+description: TeamPulse project rules
+alwaysApply: true
+---
+- Follow PLAN.md. Work one phase at a time. Never start the next phase without my approval.
+- Never leave the repo in a broken state: after every phase `make verify` must pass (build + unit tests + lint).
+- Frontend: Svelte 5 runes ONLY. Use $state/$derived/$effect/$props/$bindable. Do NOT use `export let`, `$:`, `createEventDispatcher`, or svelte/store for local component state. Use callback props for events.
+- Backend: Java 21, Spring Boot 3.x, Maven multi-module. Each service owns its own DB schema; no cross-service DB access, no shared entity classes. Services talk via REST (sync) or events (async).
+- Never put secrets in code, Dockerfiles, or committed .env files. Use env vars locally, Secrets Manager in AWS.
+- Privacy invariant: no endpoint reachable by a MANAGER may return per-user wellness data. Enforce in the Insight Service AND test it.
+- Every new endpoint needs: DTO validation, authz check, and at least one test (happy path + forbidden path).
+- Prefer small, reviewable commits (conventional commits). Do not refactor unrelated code.
+- Git: work ONLY on branch `feature/teampulse-build`. After a phase's verification passes, make ONE conventional commit for that phase (`feat(phase-N): ...`), tag it `phase-N`, and push. NEVER push if `make verify` fails. NEVER force-push, rebase pushed commits, or commit to main/master.
+- If a requirement is ambiguous, pick the simplest option consistent with PLAN.md, note it in docs/DECISIONS.md, and continue.

@@ -1,0 +1,33 @@
+name: teampulse
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: teampulse
+      POSTGRES_DB: teampulse
+      POSTGRES_HOST_AUTH_METHOD: trust
+    ports:
+      - "5432:5432"
+    volumes:
+      - ./scripts/init-schemas.sql:/docker-entrypoint-initdb.d/01-schemas.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U teampulse -d teampulse"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 5s
+
+  localstack:
+    image: localstack/localstack:4
+    ports:
+      - "4566:4566"
+    environment:
+      SERVICES: dynamodb,events,sqs,lambda,secretsmanager
+      DEBUG: "0"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:4566/_localstack/health')"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 10s

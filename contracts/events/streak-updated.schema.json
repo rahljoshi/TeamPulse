@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "streak-updated.schema.json",
+  "title": "StreakUpdated",
+  "description": "EventBridge detail for source teampulse.processor, detail-type StreakUpdated.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["userId", "activityType", "currentStreak"],
+  "properties": {
+    "userId": { "type": "string", "format": "uuid", "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$" },
+    "activityType": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "currentStreak": { "type": "integer", "minimum": 0 },
+    "milestone": { "type": "integer", "enum": [3, 7, 30] }
+  }
+}

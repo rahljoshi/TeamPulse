@@ -1,0 +1,8 @@
+node_modules/
+target/
+.env
+*.tfstate*
+.terraform/
+dist/
+.svelte-kit/
+.mvn/wrapper/maven-wrapper.jar
