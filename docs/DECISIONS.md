@@ -137,3 +137,25 @@ This supersedes the D14 note that `POST /admin/teams` leaves the manager user's 
 ## D17 — GET does not change state
 
 No GET endpoint may insert, update, or delete persisted state. Changes go through POST, PATCH, PUT, or DELETE.
+
+## D18 — Phase 2 Habit Service
+
+Files:
+
+- `services/pom.xml` — module `habit-service`
+- `services/habit-service/**` — Flyway schema, dev-only seed, CRUD, visibility, filters, Testcontainers tests
+- `services/habit-service/.gitkeep` — removed once the module exists
+- `services/identity-service` admin create paths — keep `users.team_id` and `teams.manager_id` consistent (D16)
+
+Assumptions:
+
+- Context path is `/api/habits`. Controller mappings stay `/habits`.
+- Any authenticated role may create a habit. `owner_id` and `team_id` come from the JWT. The body cannot name another owner. A missing token is 401. That is the rejected path for POST, because no role is forbidden from creating its own habit.
+- PATCH and DELETE are owner-only. A non-owner, including MANAGER and ADMIN, receives 403 and the habit is not in the body. An unknown id is 404.
+- GET returns the caller's habits in full, plus same-team TEAM habits as `id`, `title`, `visibility`, and `teamId` only. `ownerId`, `activityType`, `targetPerWeek`, `createdAt`, and `archived` are omitted for those rows. PRIVATE habits of anyone else are never returned.
+- A missing `teamId` claim hides every team-shared habit and does not throw. Creating a TEAM habit without that claim is 400 `team_required`. PRIVATE habits may have a null `team_id`.
+- `status` is `active` or `archived`. Omitting it returns both. `activityType` is a case-insensitive exact match. `from` and `to` are inclusive calendar dates on `created_at` in UTC. `q` is a case-insensitive substring of the title.
+- `targetPerWeek` is 1 through 7. DELETE is a hard delete. There is no `GET /habits/{id}`.
+- The service validates tokens with `common-security` from the cookie or the Authorization header. Local config uses the Identity JWKS URL. Tests supply `teampulse.security.public-key-pem` and do not call Identity.
+- Seed rows copy the Identity user and team UUIDs. The habit module does not depend on the identity module. The seed runs only under the `dev` profile.
+- Habit has no foreign key into the `identity` schema.

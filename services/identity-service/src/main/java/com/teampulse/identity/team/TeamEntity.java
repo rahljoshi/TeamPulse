@@ -37,4 +37,8 @@ public class TeamEntity {
   public UUID getManagerId() {
     return managerId;
   }
+
+  public void setManagerId(UUID managerId) {
+    this.managerId = managerId;
+  }
 }

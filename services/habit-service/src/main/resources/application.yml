@@ -1,0 +1,26 @@
+server:
+  port: 8082
+  servlet:
+    context-path: /api/habits
+
+spring:
+  datasource:
+    url: jdbc:postgresql://localhost:5433/teampulse
+    username: teampulse
+    password: ${POSTGRES_PASSWORD:}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate.default_schema: habit
+  flyway:
+    schemas: habit
+    default-schema: habit
+    create-schemas: true
+    locations: classpath:db/migration
+
+teampulse:
+  security:
+    cookie-name: tp_access
+    jwks-uri: http://localhost:8081/api/identity/.well-known/jwks.json

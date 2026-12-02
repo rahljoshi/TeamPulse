@@ -254,6 +254,82 @@ class IdentityIntegrationTest {
         .andExpect(jsonPath("$.keys[0].kid").value("teampulse-1"));
 
     mockMvc
+        .perform(
+            post("/admin/users")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + admin)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    "{\"email\":\"extra.manager@teampulse.local\",\"password\":\""
+                        + SeedCredentials.PASSWORD
+                        + "\",\"displayName\":\"Extra Manager\",\"role\":\"MANAGER\",\"teamId\":\""
+                        + SeedCatalog.TEAM_ALPHA
+                        + "\"}"))
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.error").value("manager_taken"));
+
+    mockMvc
+        .perform(
+            post("/admin/teams")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + admin)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\":\"Taken\",\"managerId\":\"" + SeedCatalog.userId(2) + "\"}"))
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.error").value("manager_has_team"));
+
+    mockMvc
+        .perform(
+            post("/admin/teams")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + admin)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    "{\"name\":\"Employee Lead\",\"managerId\":\""
+                        + SeedCatalog.userId(11)
+                        + "\"}"))
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.error").value("manager_role"));
+
+    MvcResult gamma =
+        mockMvc
+            .perform(
+                post("/admin/teams")
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + admin)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"name\":\"Gamma\"}"))
+            .andExpect(status().isCreated())
+            .andReturn();
+    String gammaId = json.readTree(gamma.getResponse().getContentAsString()).get("id").asText();
+
+    MvcResult manager =
+        mockMvc
+            .perform(
+                post("/admin/users")
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + admin)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(
+                        "{\"email\":\"gamma.manager@teampulse.local\",\"password\":\""
+                            + SeedCredentials.PASSWORD
+                            + "\",\"displayName\":\"Gamma Manager\",\"role\":\"MANAGER\",\"teamId\":\""
+                            + gammaId
+                            + "\"}"))
+            .andExpect(status().isCreated())
+            .andExpect(jsonPath("$.teamId").value(gammaId))
+            .andReturn();
+    String managerId = json.readTree(manager.getResponse().getContentAsString()).get("id").asText();
+
+    MvcResult teams =
+        mockMvc
+            .perform(get("/admin/teams").header(HttpHeaders.AUTHORIZATION, "Bearer " + admin))
+            .andExpect(status().isOk())
+            .andReturn();
+    String listedManager = null;
+    for (JsonNode team : json.readTree(teams.getResponse().getContentAsString())) {
+      if (gammaId.equals(team.get("id").asText())) {
+        listedManager = team.get("managerId").asText();
+      }
+    }
+    assertThat(listedManager).isEqualTo(managerId);
+
+    mockMvc
         .perform(post("/auth/logout"))
         .andExpect(status().isNoContent())
         .andExpect(

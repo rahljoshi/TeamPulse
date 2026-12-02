@@ -78,6 +78,10 @@ public class UserEntity {
     return teamId;
   }
 
+  public void setTeamId(UUID teamId) {
+    this.teamId = teamId;
+  }
+
   public Instant getCreatedAt() {
     return createdAt;
   }
