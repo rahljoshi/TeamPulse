@@ -43,11 +43,13 @@ Phase 0 asks for the repo layout and a Maven parent, and for `make verify` to pa
 
 Migrations will use **Flyway** (PLAN.md allows Flyway or Liquibase).
 
-## D5 — Local Postgres has no committed password
+## D5 — Local Postgres user is `teampulse`
 
-One Postgres 16 instance, database `teampulse`, schemas `identity`, `habit`, `challenge`, `tracking`, `notification`. Auth is `trust` on the published port so the compose file does not contain a password. This is local-only. Per-service database roles and Secrets Manager credentials arrive with the services and Terraform, not in Phase 0.
+One Postgres 16 instance, database `teampulse`, login user **`teampulse`** (not `postgres`). Schemas: `identity`, `habit`, `challenge`, `tracking`, `notification`. Auth is `trust` on the published port, so the compose file has no password. JDBC locally: `jdbc:postgresql://localhost:5432/teampulse` with username `teampulse` and an empty password. This is local-only. Per-service database roles and Secrets Manager credentials arrive with Terraform.
 
 Insight Service has no schema (it uses DynamoDB).
+
+Testcontainers starts its own Postgres. Tests log in as `teampulse` to database `teampulse` with a password the container generates for that ephemeral instance. They do not use a `postgres` superuser login.
 
 ## D6 — LocalStack image and services
 
@@ -71,7 +73,7 @@ The workspace is not a git repository. PLAN.md section 8.5 says the one-time `gi
 
 ## D9 — Docker is not installed here
 
-Docker is not on PATH, and Docker Desktop was not installed as part of this phase (it needs an elevated installer and usually a new WSL distro). `make up` is implemented with healthchecks and `docker compose up -d --wait`. It could not be executed on this machine. `make verify` does not need Docker.
+Historical for the Phase 0 session: Docker was not on PATH then. Docker is installed now, and `make up` is the local dependency for Identity Service curl checks and Testcontainers.
 
 ## D10 — Docs and OpenAPI deferred
 
@@ -79,7 +81,7 @@ Docker is not on PATH, and Docker Desktop was not installed as part of this phas
 
 ## D11 — Contract lint uses Node
 
-Python is not installed. `make lint` / `make verify` run `node scripts/validate-contracts.mjs`, which checks that each schema parses, is strict, and has the required fields from D7. Node is already installed, including on GitHub-hosted runners.
+`make lint` / `make verify` run `node scripts/validate-contracts.mjs`, which checks that each schema parses, is strict, and has the required fields from D7. Python 3.12 is installed; contract lint stays on Node so CI does not need Python.
 
 ## D12 — `PLAN.md.md` kept
 
@@ -88,3 +90,26 @@ Python is not installed. `make lint` / `make verify` run `node scripts/validate-
 ## D13 — CI skeleton scope
 
 `.github/workflows/ci.yml` checks out the repo, uses Temurin 21 and Node 22, and runs `make verify`. Image publish, Terraform, and deploy wait for later phases.
+
+## D14 — Phase 1 Identity Service
+
+Files:
+
+- `services/pom.xml` — add modules `common-security`, `identity-service`; apply the Java 21 compiler plugin to every module
+- `services/common-security/**` — JWT bearer/cookie resolver, role conversion, `@CurrentUser`, PEM helpers, autoconfiguration
+- `services/identity-service/**` — Flyway schema and seed, login/logout/`/auth/me`/JWKS, admin user and team APIs, Testcontainers and unit tests
+- `services/identity-service/.gitkeep` — removed once the module exists
+
+Assumptions:
+
+- Servlet context path is `/api/identity`, so local and future CloudFront URLs match (`/api/identity/auth/login`). Controller mappings stay `/auth/login`, `/auth/logout`, `/auth/me`, `/.well-known/jwks.json`, `/admin/users`, `/admin/teams`.
+- Login returns the JWT in the JSON body and in an `HttpOnly`, `SameSite=Lax` cookie named `tp_access` (path `/`). `Secure` is off unless `teampulse.security.cookie-secure=true`, because local HTTP would drop a Secure cookie. No refresh token and no server-side denylist: logout clears the cookie; a copied Bearer token stays valid until the 15-minute `exp`.
+- CSRF is disabled. The API is stateless, and `SameSite=Lax` blocks cross-site POSTs. Same-site CSRF is accepted for this phase.
+- Signing key: `IDENTITY_JWT_PRIVATE_KEY_PEM` (PKCS#8) when set. Otherwise the process generates an ephemeral RSA-2048 key and logs that tokens will not survive a restart. The private key is never written into the repo. Other services will validate later via JWKS or `teampulse.security.public-key-pem`. `common-security` only validates; Identity is the only signer.
+- Claims are `sub` (user id), `role` (`ADMIN` | `MANAGER` | `EMPLOYEE`), `teamId` (omitted when null), `exp`, `iss=teampulse-identity`. Spring authorities are `ROLE_<role>`.
+- Admin has no team. The two large teams each have a manager plus 6 employees. The tiny team has 3 employees and a null `manager_id`, so it stays at 3 members for later k-anonymity. `EMPLOYEE` and `MANAGER` accounts created through the API must name an existing team. `ADMIN` may omit `team_id`. `POST /admin/teams` does not change the manager user's `team_id`.
+- Seed login password for every seeded user is `teampulse-dev` (local demo only). The migration stores a BCrypt hash, not the plaintext. Emails are `@teampulse.local`.
+- Auth failures log one JSON line containing `AuthFailure` and the email, never the password.
+- Admin routes are `ADMIN` only, enforced by the filter chain and `@PreAuthorize`. Managers and employees receive 403. `/admin/users` is identity administration, not wellness data.
+- Flyway owns the `identity` schema. Hibernate `ddl-auto` is `validate`.
+- OpenAPI for this service waits until the API doc pass. No refresh-token, profile, or password-change endpoints.

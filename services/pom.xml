@@ -10,7 +10,12 @@
   <packaging>pom</packaging>
 
   <name>TeamPulse</name>
-  <description>Parent build for TeamPulse services. Service modules are added in later phases.</description>
+  <description>Parent build for TeamPulse services.</description>
+
+  <modules>
+    <module>common-security</module>
+    <module>identity-service</module>
+  </modules>
 
   <properties>
     <java.version>21</java.version>
@@ -52,6 +57,10 @@
       </plugins>
     </pluginManagement>
     <plugins>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-compiler-plugin</artifactId>
+      </plugin>
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-enforcer-plugin</artifactId>
