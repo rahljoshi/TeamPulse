@@ -22,6 +22,7 @@ const requiredByFile = {
     "deltaScore",
     "sourceEventId",
     "activityDate",
+    "activityType",
   ],
   "reminder-due.schema.json": ["userId"],
 };

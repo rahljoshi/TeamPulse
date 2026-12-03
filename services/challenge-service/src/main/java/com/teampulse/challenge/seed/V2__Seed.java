@@ -1,8 +1,11 @@
 package com.teampulse.challenge.seed;
 
 import java.sql.Connection;
+import java.sql.Date;
 import java.sql.PreparedStatement;
 import java.sql.Statement;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.UUID;
 import org.flywaydb.core.api.migration.BaseJavaMigration;
 import org.flywaydb.core.api.migration.Context;
@@ -19,25 +22,32 @@ public class V2__Seed extends BaseJavaMigration {
     try (Statement statement = connection.createStatement()) {
       statement.execute("SET search_path TO challenge");
     }
-    insert(connection, WINTER_RUN, "Winter run", "RUN", "2026-01-01", "2026-12-31");
-    insert(connection, SPRING_HIKE, "Spring hike", "HIKE", "2027-03-01", "2027-03-31");
-    insert(connection, LAST_YEAR, "Last year cycle", "CYCLE", "2025-01-01", "2025-06-01");
+    LocalDate today = LocalDate.now(ZoneOffset.UTC);
+    insert(connection, WINTER_RUN, "Winter run", "RUN", today.minusDays(7), today.plusDays(21));
+    insert(connection, SPRING_HIKE, "Spring hike", "HIKE", today.plusDays(30), today.plusDays(60));
+    insert(
+        connection,
+        LAST_YEAR,
+        "Last year cycle",
+        "CYCLE",
+        today.minusYears(1).minusMonths(6),
+        today.minusYears(1));
   }
 
   private static void insert(
-      Connection connection, UUID id, String title, String activity, String start, String end)
+      Connection connection, UUID id, String title, String activity, LocalDate start, LocalDate end)
       throws Exception {
     try (PreparedStatement statement =
         connection.prepareStatement(
             """
             INSERT INTO challenges (id, title, activity_type, start_date, end_date)
-            VALUES (?, ?, ?, ?::date, ?::date)
+            VALUES (?, ?, ?, ?, ?)
             """)) {
       statement.setObject(1, id);
       statement.setString(2, title);
       statement.setString(3, activity);
-      statement.setString(4, start);
-      statement.setString(5, end);
+      statement.setDate(4, Date.valueOf(start));
+      statement.setDate(5, Date.valueOf(end));
       statement.executeUpdate();
     }
   }

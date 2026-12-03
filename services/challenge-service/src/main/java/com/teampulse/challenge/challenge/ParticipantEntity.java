@@ -47,4 +47,8 @@ public class ParticipantEntity {
   public String getDisplayName() {
     return displayName;
   }
+
+  public Instant getJoinedAt() {
+    return joinedAt;
+  }
 }

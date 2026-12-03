@@ -95,9 +95,11 @@ ensure_worker_queue() {
 }
 
 CHALLENGE_URL="$(ensure_worker_queue challenge-progress-q challenge-progress-dlq)"
+BADGE_URL="$(ensure_worker_queue challenge-badge-q challenge-badge-dlq)"
 NOTIFICATION_URL="$(ensure_worker_queue notification-q notification-dlq)"
 LAMBDA_DLQ_URL="$(ensure_queue lambda-dlq)"
 CHALLENGE_ARN="$(queue_arn "$CHALLENGE_URL")"
+BADGE_ARN="$(queue_arn "$BADGE_URL")"
 NOTIFICATION_ARN="$(queue_arn "$NOTIFICATION_URL")"
 LAMBDA_DLQ_ARN="$(queue_arn "$LAMBDA_DLQ_URL")"
 
@@ -108,6 +110,7 @@ allow_events() {
 }
 
 allow_events "$CHALLENGE_URL" "$CHALLENGE_ARN"
+allow_events "$BADGE_URL" "$BADGE_ARN"
 allow_events "$NOTIFICATION_URL" "$NOTIFICATION_ARN"
 allow_events "$LAMBDA_DLQ_URL" "$LAMBDA_DLQ_ARN"
 
@@ -130,8 +133,9 @@ target_queue() {
 
 target_queue challenge-progress challenge "$CHALLENGE_ARN"
 target_queue notify-streak streak "$NOTIFICATION_ARN"
-target_queue notify-badge badge "$NOTIFICATION_ARN"
 target_queue notify-reminder reminder "$NOTIFICATION_ARN"
+awslocal events put-targets --rule notify-badge --event-bus-name "$BUS_NAME" --region "$REGION" \
+  --targets "[{\"Id\":\"badge-notify\",\"Arn\":\"$NOTIFICATION_ARN\",\"DeadLetterConfig\":{\"Arn\":\"$LAMBDA_DLQ_ARN\"},\"RetryPolicy\":{\"MaximumRetryAttempts\":2,\"MaximumEventAgeInSeconds\":3600}},{\"Id\":\"badge-challenge\",\"Arn\":\"$BADGE_ARN\",\"DeadLetterConfig\":{\"Arn\":\"$LAMBDA_DLQ_ARN\"},\"RetryPolicy\":{\"MaximumRetryAttempts\":2,\"MaximumEventAgeInSeconds\":3600}}]" >/dev/null
 
 deploy_lambda() {
   name="$1"

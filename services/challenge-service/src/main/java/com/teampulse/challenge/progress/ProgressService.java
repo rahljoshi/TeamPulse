@@ -4,13 +4,16 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.teampulse.challenge.challenge.ChallengeEntity;
 import com.teampulse.challenge.challenge.ChallengeRepository;
+import com.teampulse.challenge.challenge.ParticipantEntity;
 import com.teampulse.challenge.challenge.ParticipantKey;
 import com.teampulse.challenge.challenge.ParticipantRepository;
+import com.teampulse.challenge.config.ChallengeProperties;
 import jakarta.persistence.EntityManager;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.time.format.DateTimeParseException;
 import java.util.UUID;
 import org.slf4j.Logger;
@@ -31,6 +34,7 @@ public class ProgressService {
   private final TransactionTemplate transactions;
   private final ObjectMapper json;
   private final Clock clock;
+  private final ChallengeProperties properties;
 
   public ProgressService(
       ChallengeRepository challenges,
@@ -39,7 +43,8 @@ public class ProgressService {
       EntityManager entityManager,
       TransactionTemplate transactions,
       ObjectMapper json,
-      Clock clock) {
+      Clock clock,
+      ChallengeProperties properties) {
     this.challenges = challenges;
     this.participants = participants;
     this.processedEvents = processedEvents;
@@ -47,6 +52,7 @@ public class ProgressService {
     this.transactions = transactions;
     this.json = json;
     this.clock = clock;
+    this.properties = properties;
   }
 
   public void apply(String body) {
@@ -67,16 +73,35 @@ public class ProgressService {
     processedEvents.saveAndFlush(
         new ProcessedEventEntity(command.sourceEventId(), Instant.now(clock)));
     ChallengeEntity challenge = challenges.findById(command.challengeId()).orElse(null);
-    boolean participant =
-        challenge != null
-            && participants.existsById(new ParticipantKey(command.challengeId(), command.userId()));
-    if (!participant) {
+    ParticipantEntity participant =
+        challenge == null
+            ? null
+            : participants
+                .findById(new ParticipantKey(command.challengeId(), command.userId()))
+                .orElse(null);
+    if (participant == null) {
       ignore(command, "not_participant");
       return;
     }
     if (command.activityDate().isBefore(challenge.getStartDate())
         || command.activityDate().isAfter(challenge.getEndDate())) {
       ignore(command, "out_of_window");
+      return;
+    }
+    LocalDate joinedOn = participant.getJoinedAt().atZone(ZoneOffset.UTC).toLocalDate();
+    if (command.activityDate().isBefore(joinedOn)) {
+      ignore(command, "before_join");
+      return;
+    }
+    String expected = challenge.getActivityType();
+    if (expected != null
+        && !expected.isBlank()
+        && !expected.equalsIgnoreCase(command.activityType())) {
+      ignore(command, "activity_type");
+      return;
+    }
+    BigDecimal applied = capped(command);
+    if (applied.signum() == 0) {
       return;
     }
     entityManager
@@ -89,7 +114,7 @@ public class ProgressService {
             """)
         .setParameter("challengeId", command.challengeId())
         .setParameter("teamId", command.teamId())
-        .setParameter("delta", command.deltaScore())
+        .setParameter("delta", applied)
         .executeUpdate();
     entityManager
         .createNativeQuery(
@@ -102,16 +127,72 @@ public class ProgressService {
             """)
         .setParameter("challengeId", command.challengeId())
         .setParameter("userId", command.userId())
-        .setParameter("displayName", displayName(command))
-        .setParameter("delta", command.deltaScore())
+        .setParameter("displayName", participant.getDisplayName())
+        .setParameter("delta", applied)
         .executeUpdate();
   }
 
-  private String displayName(ProgressCommand command) {
-    return participants
-        .findById(new ParticipantKey(command.challengeId(), command.userId()))
-        .map(participant -> participant.getDisplayName())
-        .orElse("");
+  private BigDecimal capped(ProgressCommand command) {
+    entityManager
+        .createNativeQuery(
+            """
+            INSERT INTO challenge.daily_points (challenge_id, user_id, activity_date, points)
+            VALUES (:challengeId, :userId, :activityDate, 0)
+            ON CONFLICT DO NOTHING
+            """)
+        .setParameter("challengeId", command.challengeId())
+        .setParameter("userId", command.userId())
+        .setParameter("activityDate", command.activityDate())
+        .executeUpdate();
+    BigDecimal current =
+        new BigDecimal(
+            entityManager
+                .createNativeQuery(
+                    """
+                    SELECT points FROM challenge.daily_points
+                    WHERE challenge_id = :challengeId
+                      AND user_id = :userId
+                      AND activity_date = :activityDate
+                    FOR UPDATE
+                    """)
+                .setParameter("challengeId", command.challengeId())
+                .setParameter("userId", command.userId())
+                .setParameter("activityDate", command.activityDate())
+                .getSingleResult()
+                .toString());
+    BigDecimal applied = command.deltaScore();
+    if (applied.signum() > 0) {
+      BigDecimal room = BigDecimal.valueOf(properties.getDailyPointCap()).subtract(current);
+      if (room.signum() < 0) {
+        room = BigDecimal.ZERO;
+      }
+      if (applied.compareTo(room) > 0) {
+        log.info(
+            "{\"event\":\"DailyCap\",\"sourceEventId\":\"{}\",\"challengeId\":\"{}\",\"activityDate\":\"{}\",\"applied\":\"{}\"}",
+            command.sourceEventId(),
+            command.challengeId(),
+            command.activityDate(),
+            room.toPlainString());
+        applied = room;
+      }
+    }
+    if (applied.signum() != 0) {
+      entityManager
+          .createNativeQuery(
+              """
+              UPDATE challenge.daily_points
+              SET points = points + :applied
+              WHERE challenge_id = :challengeId
+                AND user_id = :userId
+                AND activity_date = :activityDate
+              """)
+          .setParameter("applied", applied)
+          .setParameter("challengeId", command.challengeId())
+          .setParameter("userId", command.userId())
+          .setParameter("activityDate", command.activityDate())
+          .executeUpdate();
+    }
+    return applied;
   }
 
   private static void ignore(ProgressCommand command, String reason) {
@@ -138,7 +219,8 @@ public class ProgressService {
           uuid(detail, "teamId"),
           decimal(detail, "deltaScore"),
           uuid(detail, "sourceEventId"),
-          date(detail, "activityDate"));
+          date(detail, "activityDate"),
+          required(detail, "activityType").asText());
     } catch (IllegalArgumentException ex) {
       throw ex;
     } catch (RuntimeException ex) {
@@ -199,5 +281,6 @@ public class ProgressService {
       UUID teamId,
       BigDecimal deltaScore,
       UUID sourceEventId,
-      LocalDate activityDate) {}
+      LocalDate activityDate,
+      String activityType) {}
 }

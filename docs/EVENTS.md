@@ -84,6 +84,7 @@ Identifiers are UUID strings. Optional fields are omitted when they do not apply
 | `deltaScore` | yes | number (may be negative) |
 | `sourceEventId` | yes | uuid, the `eventId` of the `ActivityCompleted` event |
 | `activityDate` | yes | date (`YYYY-MM-DD`) of that activity |
+| `activityType` | yes | string (1–64), copied from the activity |
 
 ### `ReminderDue`
 
@@ -106,6 +107,7 @@ Identifiers are UUID strings. Optional fields are omitted when they do not apply
 | `ActivityCompleted` | Lambda `streak-badge-processor` and Lambda `analytics-aggregator` |
 | `ChallengeProgressUpdated` | SQS `challenge-progress-q` |
 | `StreakUpdated`, `BadgeAwarded`, `ReminderDue` | SQS `notification-q` |
+| `BadgeAwarded` | SQS `challenge-badge-q` as well as `notification-q` |
 
 Each queue has a dead-letter queue with `maxReceiveCount=3`. A CloudWatch alarm fires when DLQ depth is greater than 0.
 

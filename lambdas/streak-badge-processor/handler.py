@@ -259,6 +259,7 @@ def _entries(outcome):
                     "deltaScore": 1,
                     "sourceEventId": outcome["sourceEventId"],
                     "activityDate": outcome["activityDate"],
+                    "activityType": outcome["activityType"],
                 },
             )
         )

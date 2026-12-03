@@ -70,6 +70,7 @@ def test_consecutive_days_update_streak_badge_and_team_aggregate(aws_tables, mon
     assert [row["deltaScore"] for row in progress] == [1, 1, 1]
     assert progress[0]["sourceEventId"] == "00000000-0000-4000-8000-000000000001"
     assert progress[0]["activityDate"] == "2026-12-01"
+    assert progress[0]["activityType"] == "RUN"
     rows = _aggregate()
     assert len(rows) == 3
     assert sum(int(row["totalCount"]) for row in rows) == 3
@@ -318,6 +319,8 @@ def test_init_script_sets_dlq_and_max_receive_count():
     script = (REPO / "scripts" / "localstack-init.sh").read_text(encoding="utf-8")
     assert "maxReceiveCount" in script
     assert "challenge-progress-dlq" in script
+    assert "challenge-badge-dlq" in script
+    assert "challenge-badge-q" in script
     assert "notification-dlq" in script
     assert "DeadLetterConfig" in script
     line = next(line for line in script.splitlines() if "maxReceiveCount" in line)

@@ -8,6 +8,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.teampulse.challenge.badge.BadgeService;
+import com.teampulse.challenge.badge.UserBadgeRepository;
 import com.teampulse.challenge.challenge.ParticipantEntity;
 import com.teampulse.challenge.challenge.ParticipantRepository;
 import com.teampulse.challenge.progress.ProcessedEventRepository;
@@ -31,6 +33,7 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.RequestBuilder;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -64,6 +67,8 @@ class ChallengeIntegrationTest {
   @Autowired private MockMvc mockMvc;
   @Autowired private ObjectMapper json;
   @Autowired private ProgressService progress;
+  @Autowired private BadgeService badges;
+  @Autowired private UserBadgeRepository userBadges;
   @Autowired private ParticipantRepository participants;
   @Autowired private ProcessedEventRepository processedEvents;
 
@@ -213,6 +218,81 @@ class ChallengeIntegrationTest {
   }
 
   @Test
+  void everyEndpointRequiresAJwt() throws Exception {
+    UUID id = UUID.randomUUID();
+    RequestBuilder[] calls = {
+      get("/challenges"),
+      post("/challenges").contentType(MediaType.APPLICATION_JSON).content("{}"),
+      post("/challenges/" + id + "/join").contentType(MediaType.APPLICATION_JSON).content("{}"),
+      get("/challenges/" + id + "/leaderboard").param("scope", "team"),
+      get("/challenges/" + id + "/leaderboard").param("scope", "individual"),
+      get("/badges/me")
+    };
+    for (RequestBuilder call : calls) {
+      mockMvc.perform(call).andExpect(status().isUnauthorized());
+    }
+    mockMvc
+        .perform(get("/challenges").header("Authorization", "Bearer not-a-jwt"))
+        .andExpect(status().isUnauthorized());
+  }
+
+  @Test
+  void mismatchedActivityTypeAddsNoScore() throws Exception {
+    UUID id = joinedChallenge();
+    progress.apply(progressBody(id, EMPLOYEE, BigDecimal.ONE, days(0), "SWIM", UUID.randomUUID()));
+    assertThat(individual(EMPLOYEE, id)).isEmpty();
+  }
+
+  @Test
+  void dailyCapKeepsTheScoreAtTen() throws Exception {
+    UUID id = joinedChallenge();
+    progress.apply(
+        progressBody(id, EMPLOYEE, new BigDecimal("15"), days(0), "RUN", UUID.randomUUID()));
+    progress.apply(progressBody(id, EMPLOYEE, BigDecimal.ONE, days(0), "RUN", UUID.randomUUID()));
+    assertThat(new BigDecimal(individual(EMPLOYEE, id).get(0).get("score").asText()))
+        .isEqualByComparingTo("10");
+  }
+
+  @Test
+  void activityBeforeJoinDateAddsNoScore() throws Exception {
+    UUID id = create(MANAGER, "MANAGER", TEAM, "Ada", "Late join", "RUN", days(-5), days(2));
+    mockMvc
+        .perform(
+            post("/challenges/" + id + "/join")
+                .header("Authorization", bearer(EMPLOYEE, "EMPLOYEE", TEAM, "Ada Lovelace"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{}"))
+        .andExpect(status().isCreated());
+    progress.apply(progressBody(id, EMPLOYEE, BigDecimal.ONE, days(-2), "RUN", UUID.randomUUID()));
+    assertThat(individual(EMPLOYEE, id)).isEmpty();
+    progress.apply(progressBody(id, EMPLOYEE, BigDecimal.ONE, days(0), "RUN", UUID.randomUUID()));
+    assertThat(new BigDecimal(individual(EMPLOYEE, id).get(0).get("score").asText()))
+        .isEqualByComparingTo("1");
+  }
+
+  @Test
+  void awardedBadgeAppearsOnce() throws Exception {
+    String body =
+        """
+        {"detail":{"userId":"%s","badgeCode":"FIRST_ACTIVITY","awardedAt":"2026-12-03T00:00:00Z"}}
+        """
+            .formatted(EMPLOYEE);
+    badges.apply(body);
+    badges.apply(body);
+    MvcResult result =
+        mockMvc
+            .perform(
+                get("/badges/me")
+                    .header("Authorization", bearer(EMPLOYEE, "EMPLOYEE", TEAM, "Ada")))
+            .andExpect(status().isOk())
+            .andReturn();
+    JsonNode rows = json.readTree(result.getResponse().getContentAsString());
+    assertThat(rows).hasSize(1);
+    assertThat(rows.get(0).get("code").asText()).isEqualTo("FIRST_ACTIVITY");
+    assertThat(userBadges.count()).isEqualTo(1);
+  }
+
+  @Test
   void malformedProgressIsRejectedAndNotRecorded() {
     long before = processedEvents.count();
     assertThatThrownBy(() -> progress.apply("{\"detail\":{}}"))
@@ -221,10 +301,11 @@ class ChallengeIntegrationTest {
   }
 
   @Test
-  void badgesForMeAreEmptyUntilALaterPhase() throws Exception {
+  void callerWithNoAwardSeesAnEmptyBadgeList() throws Exception {
+    UUID other = UUID.randomUUID();
     mockMvc
         .perform(
-            get("/badges/me").header("Authorization", bearer(EMPLOYEE, "EMPLOYEE", TEAM, "Ada")))
+            get("/badges/me").header("Authorization", bearer(other, "EMPLOYEE", TEAM, "Nobody")))
         .andExpect(status().isOk())
         .andExpect(result -> assertThat(result.getResponse().getContentAsString()).isEqualTo("[]"));
   }
@@ -327,7 +408,7 @@ class ChallengeIntegrationTest {
   private static String progressBody(
       UUID challengeId, UUID userId, BigDecimal delta, String activityDate) {
     return """
-        {"detail":{"challengeId":"%s","userId":"%s","teamId":"%s","deltaScore":%s,"sourceEventId":"%s","activityDate":"%s"}}
+        {"detail":{"challengeId":"%s","userId":"%s","teamId":"%s","deltaScore":%s,"sourceEventId":"%s","activityDate":"%s","activityType":"%s"}}
         """
         .formatted(
             challengeId,
@@ -335,7 +416,28 @@ class ChallengeIntegrationTest {
             TEAM,
             delta.toPlainString(),
             UUID.nameUUIDFromBytes((challengeId + userId.toString() + activityDate).getBytes()),
-            activityDate);
+            activityDate,
+            "RUN");
+  }
+
+  private static String progressBody(
+      UUID challengeId,
+      UUID userId,
+      BigDecimal delta,
+      String activityDate,
+      String activityType,
+      UUID sourceEventId) {
+    return """
+        {"detail":{"challengeId":"%s","userId":"%s","teamId":"%s","deltaScore":%s,"sourceEventId":"%s","activityDate":"%s","activityType":"%s"}}
+        """
+        .formatted(
+            challengeId,
+            userId,
+            TEAM,
+            delta.toPlainString(),
+            sourceEventId,
+            activityDate,
+            activityType);
   }
 
   private static String challengeBody(String title, String activity, String start, String end) {

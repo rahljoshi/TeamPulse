@@ -26,6 +26,12 @@ public class UserBadgeEntity {
 
   protected UserBadgeEntity() {}
 
+  public UserBadgeEntity(UUID userId, UUID badgeId, Instant awardedAt) {
+    this.userId = userId;
+    this.badgeId = badgeId;
+    this.awardedAt = awardedAt;
+  }
+
   public UUID getBadgeId() {
     return badgeId;
   }

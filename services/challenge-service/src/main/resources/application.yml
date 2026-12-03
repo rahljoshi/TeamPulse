@@ -28,6 +28,8 @@ teampulse:
     endpoint: ${AWS_ENDPOINT_URL:http://localhost:4566}
     region: ${AWS_REGION:us-east-1}
     queue-url: ${CHALLENGE_QUEUE_URL:}
+    badge-queue-url: ${CHALLENGE_BADGE_QUEUE_URL:}
+    daily-point-cap: ${CHALLENGE_DAILY_POINT_CAP:10}
     poll-ms: 2000
     access-key: ${AWS_ACCESS_KEY_ID:test}
     secret-key: ${AWS_SECRET_ACCESS_KEY:test}

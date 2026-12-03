@@ -10,6 +10,11 @@ public class UserBadgeKey implements Serializable {
 
   public UserBadgeKey() {}
 
+  public UserBadgeKey(UUID userId, UUID badgeId) {
+    this.userId = userId;
+    this.badgeId = badgeId;
+  }
+
   @Override
   public boolean equals(Object other) {
     if (this == other) {
