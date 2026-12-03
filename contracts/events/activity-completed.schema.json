@@ -14,6 +14,7 @@
     "challengeId": { "type": "string", "format": "uuid", "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$" },
     "activityType": { "type": "string", "minLength": 1, "maxLength": 64 },
     "value": { "type": "number", "minimum": 0 },
-    "occurredAt": { "type": "string", "format": "date-time" }
+    "occurredAt": { "type": "string", "format": "date-time" },
+    "activityDate": { "type": "string", "format": "date", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" }
   }
 }

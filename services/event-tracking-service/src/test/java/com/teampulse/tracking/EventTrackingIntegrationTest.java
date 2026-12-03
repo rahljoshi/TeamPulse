@@ -326,8 +326,16 @@ class EventTrackingIntegrationTest {
     JsonNode payload = json.readTree(outbox.findById(id).orElseThrow().getPayloadJson());
     assertThat(payload.has("challengeId")).isTrue();
     assertThat(payload.has("userId")).isTrue();
-    assertThat(payload.has("activityDate")).isFalse();
+    assertThat(payload.get("activityDate").asText())
+        .isEqualTo(
+            Instant.parse(payload.get("occurredAt").asText())
+                .atZone(java.time.ZoneOffset.UTC)
+                .toLocalDate()
+                .toString());
     assertThat(validate(payload)).isEmpty();
+    ObjectNode withoutDate = payload.deepCopy();
+    withoutDate.remove("activityDate");
+    assertThat(validate(withoutDate)).isEmpty();
 
     String withoutChallenge =
         record(user, team, habit, "contract-plain", "RUN", "1", null, Instant.now());

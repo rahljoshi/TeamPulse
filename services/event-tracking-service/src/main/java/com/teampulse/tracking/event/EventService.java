@@ -142,7 +142,8 @@ public class EventService {
             now);
     events.save(event);
     try {
-      String payload = json.writeValueAsString(ActivityCompletedPayload.from(event));
+      String payload =
+          json.writeValueAsString(ActivityCompletedPayload.from(event, tracking.streakZoneId()));
       outbox.save(new OutboxEntity(event.getId(), eventBridge.getDetailType(), payload, now, null));
     } catch (JsonProcessingException ex) {
       throw new IllegalStateException("Could not write ActivityCompleted payload", ex);

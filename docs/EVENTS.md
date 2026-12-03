@@ -34,6 +34,7 @@ Identifiers are UUID strings. Optional fields are omitted when they do not apply
 | `activityType` | yes | string (1–64) |
 | `value` | yes | number `>= 0` |
 | `occurredAt` | yes | date-time |
+| `activityDate` | no | date (`YYYY-MM-DD`), calendar date of `occurredAt` in `TEAMPULSE_STREAK_ZONE` |
 
 ### `StreakUpdated`
 
