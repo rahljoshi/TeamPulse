@@ -6,3 +6,5 @@ target/
 dist/
 .svelte-kit/
 .mvn/wrapper/maven-wrapper.jar
+__pycache__/
+*.pyc
