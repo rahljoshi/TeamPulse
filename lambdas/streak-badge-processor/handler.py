@@ -126,6 +126,8 @@ def _plan(detail):
         "newBadges": new_badges,
         "milestone": milestone,
         "challengeId": detail.get("challengeId"),
+        "sourceEventId": detail["eventId"],
+        "activityDate": day,
         "occurredAt": detail["occurredAt"],
     }
 
@@ -255,6 +257,8 @@ def _entries(outcome):
                     "userId": outcome["userId"],
                     "teamId": outcome["teamId"],
                     "deltaScore": 1,
+                    "sourceEventId": outcome["sourceEventId"],
+                    "activityDate": outcome["activityDate"],
                 },
             )
         )

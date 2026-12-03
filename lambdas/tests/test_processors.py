@@ -68,6 +68,8 @@ def test_consecutive_days_update_streak_badge_and_team_aggregate(aws_tables, mon
         if entry["DetailType"] == "ChallengeProgressUpdated"
     ]
     assert [row["deltaScore"] for row in progress] == [1, 1, 1]
+    assert progress[0]["sourceEventId"] == "00000000-0000-4000-8000-000000000001"
+    assert progress[0]["activityDate"] == "2026-12-01"
     rows = _aggregate()
     assert len(rows) == 3
     assert sum(int(row["totalCount"]) for row in rows) == 3

@@ -82,6 +82,8 @@ Identifiers are UUID strings. Optional fields are omitted when they do not apply
 | `userId` | yes | uuid |
 | `teamId` | yes | uuid |
 | `deltaScore` | yes | number (may be negative) |
+| `sourceEventId` | yes | uuid, the `eventId` of the `ActivityCompleted` event |
+| `activityDate` | yes | date (`YYYY-MM-DD`) of that activity |
 
 ### `ReminderDue`
 

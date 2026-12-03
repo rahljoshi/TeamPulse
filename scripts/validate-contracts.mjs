@@ -15,7 +15,14 @@ const requiredByFile = {
   ],
   "streak-updated.schema.json": ["userId", "activityType", "currentStreak"],
   "badge-awarded.schema.json": ["userId", "badgeCode", "awardedAt"],
-  "challenge-progress-updated.schema.json": ["challengeId", "userId", "teamId", "deltaScore"],
+  "challenge-progress-updated.schema.json": [
+    "challengeId",
+    "userId",
+    "teamId",
+    "deltaScore",
+    "sourceEventId",
+    "activityDate",
+  ],
   "reminder-due.schema.json": ["userId"],
 };
 

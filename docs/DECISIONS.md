@@ -228,4 +228,9 @@ Assumptions:
 - `MARKER_SALT` is required. Locally it is an environment variable (`MARKER_SALT` in Compose, overridable). In AWS the function reads `MARKER_SALT_SECRET` from Secrets Manager when the env var is absent. The hash function has no built-in salt.
 - Reminder selection queries the `reminder-index` on `UserStreak` (`reminderPk = ACTIVE`, `lastActivityDate` before today). It does not scan the table. "Today" is the calendar date in `TEAMPULSE_STREAK_ZONE`, and that zone defaults to UTC.
 - Streak dedupe lives only on `ProcessedEvents`. `UserStreak` no longer appends `appliedEventIds`, so the row does not grow with every event.
-- Each Lambda target retries at most twice and then sends the event to `lambda-dlq`.
+- Each Lambda target retries at most twice and then sends the event to `lambda-dlq`. A handler that rejects a detail also sends that message to `lambda-dlq` and returns, so a poison event is not retried forever.
+
+## D24 — Challenge progress and the name claim
+
+- `ChallengeProgressUpdated` requires `sourceEventId` (the `ActivityCompleted` `eventId`) and `activityDate` (`YYYY-MM-DD`). The streak Lambda copies both from the activity it just processed.
+- The Identity access token includes `name`, the user's display name. Challenge joins and individual leaderboards use that claim. They do not trust a name sent in the body.

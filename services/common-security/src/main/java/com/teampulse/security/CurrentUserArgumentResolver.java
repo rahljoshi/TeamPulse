@@ -33,6 +33,9 @@ public final class CurrentUserArgumentResolver implements HandlerMethodArgumentR
     String team = jwt.getClaimAsString("teamId");
     UUID teamId = team == null || team.isBlank() ? null : UUID.fromString(team);
     return new AuthenticatedUser(
-        UUID.fromString(jwt.getSubject()), Role.valueOf(jwt.getClaimAsString("role")), teamId);
+        UUID.fromString(jwt.getSubject()),
+        Role.valueOf(jwt.getClaimAsString("role")),
+        teamId,
+        jwt.getClaimAsString("name"));
   }
 }

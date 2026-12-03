@@ -29,13 +29,14 @@ public final class JwtIssuer {
     this.ttl = ttl;
   }
 
-  public String issue(UUID userId, Role role, UUID teamId) {
+  public String issue(UUID userId, Role role, UUID teamId, String displayName) {
     Instant now = clock.instant();
     JWTClaimsSet.Builder claims =
         new JWTClaimsSet.Builder()
             .issuer(ISSUER)
             .subject(userId.toString())
             .claim("role", role.name())
+            .claim("name", displayName)
             .issueTime(Date.from(now))
             .expirationTime(Date.from(now.plus(ttl)));
     if (teamId != null) {

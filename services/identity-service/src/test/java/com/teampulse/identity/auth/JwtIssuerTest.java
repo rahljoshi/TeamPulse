@@ -26,7 +26,7 @@ class JwtIssuerTest {
     UUID userId = UUID.randomUUID();
     UUID teamId = UUID.randomUUID();
 
-    SignedJWT jwt = SignedJWT.parse(issuer.issue(userId, Role.EMPLOYEE, teamId));
+    SignedJWT jwt = SignedJWT.parse(issuer.issue(userId, Role.EMPLOYEE, teamId, "Ada Lovelace"));
 
     assertThat(jwt.verify(new RSASSAVerifier(keys.publicKey()))).isTrue();
     assertThat(jwt.getHeader().getKeyID()).isEqualTo(JwtKeyMaterial.KEY_ID);
@@ -34,13 +34,14 @@ class JwtIssuerTest {
     assertThat(jwt.getJWTClaimsSet().getSubject()).isEqualTo(userId.toString());
     assertThat(jwt.getJWTClaimsSet().getStringClaim("role")).isEqualTo("EMPLOYEE");
     assertThat(jwt.getJWTClaimsSet().getStringClaim("teamId")).isEqualTo(teamId.toString());
+    assertThat(jwt.getJWTClaimsSet().getStringClaim("name")).isEqualTo("Ada Lovelace");
     assertThat(jwt.getJWTClaimsSet().getExpirationTime())
         .isEqualTo(Date.from(now.plus(Duration.ofMinutes(15))));
   }
 
   @Test
   void omitsTeamClaimWhenUserHasNoTeam() throws Exception {
-    SignedJWT jwt = SignedJWT.parse(issuer.issue(UUID.randomUUID(), Role.ADMIN, null));
+    SignedJWT jwt = SignedJWT.parse(issuer.issue(UUID.randomUUID(), Role.ADMIN, null, "Admin"));
 
     assertThat(jwt.getJWTClaimsSet().getClaim("teamId")).isNull();
   }

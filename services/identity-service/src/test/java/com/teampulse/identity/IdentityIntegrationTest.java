@@ -112,6 +112,7 @@ class IdentityIntegrationTest {
     assertThat(jwt.getJWTClaimsSet().getStringClaim("role")).isEqualTo("EMPLOYEE");
     assertThat(jwt.getJWTClaimsSet().getStringClaim("teamId"))
         .isEqualTo(SeedCatalog.TEAM_ALPHA.toString());
+    assertThat(jwt.getJWTClaimsSet().getStringClaim("name")).isEqualTo("Alpha 1");
 
     mockMvc
         .perform(get("/auth/me").header(HttpHeaders.AUTHORIZATION, "Bearer " + token))

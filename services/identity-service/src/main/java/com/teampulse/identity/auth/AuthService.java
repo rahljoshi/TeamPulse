@@ -33,7 +33,8 @@ public class AuthService {
     if (!passwordEncoder.matches(request.password(), user.getPasswordHash())) {
       throw reject(email);
     }
-    String token = jwtIssuer.issue(user.getId(), user.getRole(), user.getTeamId());
+    String token =
+        jwtIssuer.issue(user.getId(), user.getRole(), user.getTeamId(), user.getDisplayName());
     return new LoginResponse(token, UserResponse.from(user));
   }
 
