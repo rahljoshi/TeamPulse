@@ -169,3 +169,24 @@ D19 supersedes the notes that there is no `GET /habits/{id}` and that every non-
 - `GET /habits` returns a JSON array of the visible rows. It has no `total`, page count, or `hasMore`. `page` and `sort` are not bound, so they cannot change which rows are returned or reveal a hidden habit.
 - `q` is a parameterized `LIKE`, with escape character `!`, applied in the same query as the visibility predicate. `\`, `%`, `_`, and `!` in `q` are escaped and matched literally.
 - Authorization uses the JWT `teamId` claim. That claim can be up to 15 minutes stale after an admin moves a user. This is an accepted trade-off: services do not call Identity on each request, and the access token TTL is 15 minutes.
+
+## D20 — Phase 3 Event Tracking
+
+Files:
+
+- `services/pom.xml` — module `event-tracking-service`
+- `services/event-tracking-service/**` — events, transactional outbox, publisher, tests
+- `scripts/localstack-init.sh` — creates the EventBridge bus only. Phase 4 adds rules, queues, and Lambdas
+- `docker-compose.yml` — mounts that script into LocalStack's ready hook
+
+Assumptions:
+
+- Context path is `/api/events`. Mappings are `POST /events` and `GET /events/me`.
+- `userId` and `teamId` come from the JWT. A body that includes either field is 400 `rejected_field`. A missing `teamId` claim is 400 `team_required`, because the `ActivityCompleted` schema requires `teamId`.
+- The service does not call Habit Service. `habitId` is stored as given. The caller can only attribute the event to themselves, because the user id is the JWT subject. A later phase can check that the habit belongs to that user.
+- Idempotency-Key is required. Uniqueness is `(user_id, idempotency_key)`, not the key alone. A repeat returns the original event and does not write a second event or outbox row, even if the body differs. This is stricter than a single global unique column.
+- `occurredAt` is stored as `timestamptz` in UTC. It may be up to 2 minutes ahead of the server clock and no more than 7 days old.
+- The event row and the outbox row commit in one transaction. The publisher runs every 2 seconds in its own transaction, locks unpublished rows with `FOR UPDATE SKIP LOCKED`, and sets `published_at` only for entries EventBridge accepts. A thrown `PutEvents` rolls the publisher transaction back, so a crash mid-publish leaves the rows unpublished. Delivery is at-least-once. Phase 4 Lambdas dedupe by `eventId`.
+- A streak day is the UTC calendar date of `occurredAt`. Identity has no team timezone, so Phase 4 must not invent a local zone. An event at 23:30 UTC and one at 00:30 UTC are different streak days even if they fall on the same local evening.
+- EventBridge endpoint, bus name, region, source, and detail-type are configuration. LocalStack dummy credentials `test`/`test` are placeholders for the local bus, not AWS keys.
+- `GET /events/me` returns only the caller's rows. `from` and `to` are inclusive UTC dates on `occurredAt`. `activityType` is a case-insensitive exact match.

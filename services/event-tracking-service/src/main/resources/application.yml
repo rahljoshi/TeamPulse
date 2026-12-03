@@ -1,0 +1,42 @@
+server:
+  port: 8084
+  servlet:
+    context-path: /api/events
+
+spring:
+  datasource:
+    url: jdbc:postgresql://localhost:5433/teampulse
+    username: teampulse
+    password: ${POSTGRES_PASSWORD:}
+  jackson:
+    serialization:
+      write-dates-as-timestamps: false
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate.default_schema: tracking
+  flyway:
+    schemas: tracking
+    default-schema: tracking
+    create-schemas: true
+    locations: classpath:db/migration
+
+teampulse:
+  security:
+    cookie-name: tp_access
+    jwks-uri: http://localhost:8081/api/identity/.well-known/jwks.json
+  tracking:
+    occurred-at-future-tolerance: 2m
+    occurred-at-max-age: 7d
+  events:
+    endpoint: ${EVENTBRIDGE_ENDPOINT:http://localhost:4566}
+    bus-name: ${EVENTBRIDGE_BUS_NAME:teampulse-bus}
+    region: ${AWS_REGION:us-east-1}
+    source: teampulse.tracking
+    detail-type: ActivityCompleted
+    publish-delay-ms: 2000
+    batch-size: 10
+    access-key: ${AWS_ACCESS_KEY_ID:test}
+    secret-key: ${AWS_SECRET_ACCESS_KEY:test}

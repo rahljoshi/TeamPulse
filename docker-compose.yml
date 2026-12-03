@@ -25,6 +25,10 @@ services:
     environment:
       SERVICES: dynamodb,events,sqs,lambda,secretsmanager
       DEBUG: "0"
+      EVENTBRIDGE_BUS_NAME: teampulse-bus
+      AWS_DEFAULT_REGION: us-east-1
+    volumes:
+      - ./scripts/localstack-init.sh:/etc/localstack/init/ready.d/01-bus.sh:ro
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:4566/_localstack/health')"]
       interval: 5s

@@ -16,6 +16,7 @@
     <module>common-security</module>
     <module>identity-service</module>
     <module>habit-service</module>
+    <module>event-tracking-service</module>
   </modules>
 
   <properties>
