@@ -200,3 +200,25 @@ Assumptions:
 - A scheduled cleanup deletes rows whose `published_at` is older than 7 days. Unpublished and failed rows stay.
 - `TEAMPULSE_STREAK_ZONE` selects the streak calendar, default `UTC`. A demo in India should set `Asia/Kolkata`. With UTC, an activity before 05:30 IST falls on the previous streak day.
 - Approved and applied: `activityDate` is an optional `YYYY-MM-DD` string on `ActivityCompleted`. Event Tracking sets it to the calendar date of `occurredAt` in `TEAMPULSE_STREAK_ZONE` when it writes the outbox payload. Payloads written before this field stay valid because it is not required. Consumers use `activityDate` when it is present and otherwise the UTC date of `occurredAt`. They do not recompute the date in another zone.
+
+## D22 — Phase 4 Lambdas
+
+Files:
+
+- `lambdas/streak-badge-processor`, `lambdas/analytics-aggregator`, `lambdas/reminder-scheduler`, `lambdas/common`
+- `scripts/localstack-init.sh` — tables, queues, rules, and the three functions
+- `scripts/simulate-activity.sh` and `scripts/simulate-activity.ps1` — put `ActivityCompleted` on the local bus
+- `docker-compose.yml` — Docker socket so LocalStack can start Lambda containers on Docker Desktop
+
+Assumptions:
+
+- Handlers are Python 3.12 and are tested with moto. `make test` and `make verify` run pytest. They do not need LocalStack.
+- `streak-badge-processor` validates `detail` against `contracts/events/activity-completed.schema.json`. The streak day is `activityDate` when present, otherwise the UTC date of `occurredAt`. The Lambda does not read `TEAMPULSE_STREAK_ZONE`.
+- The same calendar day does not increment a streak. A gap of more than one day resets it to 1. An older day never lowers it. Milestones 3, 7, and 30 emit `StreakUpdated` once each for that user and activity type.
+- Badge rules ship in the function: `FIRST_ACTIVITY`, `STREAK_3`, `STREAK_7`, `STREAK_30`. `BADGE_RULES` can replace that JSON.
+- A present `challengeId` emits `ChallengeProgressUpdated` with `deltaScore` 1 per activity, not the activity `value`. One completed activity is one point.
+- Idempotency is a conditional write to `ProcessedEvents`. The streak update and the stored outcome commit together. A retry after a crash before the emit still finishes the emit and does not apply the streak twice. Analytics claims `analytics#` plus the event id so it does not collide with the streak claim. A finished event is a no-op.
+- `TeamDailyAggregate` stores `teamId`, `sk`, `activeMembers`, `totalCount`, and `totalValue` only. Active members are counted by a conditional write of a salted SHA-256 of the user id and the date into `TeamActiveMarker`. That table is separate. The Insight role is not granted access to it.
+- `reminder-scheduler` runs daily. It emits `ReminderDue` for a `UserStreak` row whose streak is above 0 and whose last activity is not today. It does not read notification preferences. The Notification Service applies those later. A second run the same day does not emit again.
+- Invalid details are logged as `PoisonMessage` and raised. EventBridge retries at most twice, then the Lambda target DLQ receives the event. Both worker queues use a DLQ with `maxReceiveCount` 3. Logs are one JSON object per line.
+- LocalStack's Lambda executor needs the Docker socket, which Compose mounts. If function deploy fails, the init script logs `LocalStackLambdaSkipped` and leaves the bus, tables, and queues in place. The handlers remain fully covered by pytest.

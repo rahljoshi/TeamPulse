@@ -113,4 +113,4 @@ Each queue has a dead-letter queue with `maxReceiveCount=3`. A CloudWatch alarm 
 - `analytics-aggregator`: idempotent upsert of `UserDailyStat` and atomic add into `TeamDailyAggregate`. Active-member counting must not double-count and must not store a raw `userId` on the aggregate item.
 - `reminder-scheduler`: daily schedule. Emit `ReminderDue` for users who have reminders enabled and no activity today.
 
-Wiring rules and queue targets into LocalStack is Phase 4. Phase 3 only creates the bus: `scripts/localstack-init.sh` runs when LocalStack is ready and creates `teampulse-bus` from `EVENTBRIDGE_BUS_NAME`. Terraform for the bus is Phase 11.
+Wiring rules, queues, and the three Lambdas is `scripts/localstack-init.sh`. It runs when LocalStack is ready. Terraform for the same resources is Phase 11.

@@ -27,7 +27,12 @@ services:
       DEBUG: "0"
       EVENTBRIDGE_BUS_NAME: teampulse-bus
       AWS_DEFAULT_REGION: us-east-1
+      LAMBDA_RUNTIME_EXECUTOR: docker
+      LAMBDA_DOCKER_FLAGS: "-e AWS_ENDPOINT_URL=http://host.docker.internal:4566"
     volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./lambdas:/opt/teampulse/lambdas:ro
+      - ./contracts:/opt/teampulse/contracts:ro
       - ./scripts/localstack-init.sh:/etc/localstack/init/ready.d/01-bus.sh:ro
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:4566/_localstack/health')"]

@@ -26,6 +26,7 @@ build:
 
 test:
 	$(MVN) -f services/pom.xml -B -ntp test
+	python -m pytest
 
 lint:
 	$(MVN) -f services/pom.xml -B -ntp spotless:check
@@ -34,3 +35,4 @@ lint:
 verify:
 	$(MVN) -f services/pom.xml -B -ntp verify
 	node scripts/validate-contracts.mjs
+	python -m pytest

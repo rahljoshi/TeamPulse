@@ -18,6 +18,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: install python test tools
+        run: python -m pip install -r lambdas/requirements-dev.txt
       - name: make verify
         run: |
           chmod +x mvnw
