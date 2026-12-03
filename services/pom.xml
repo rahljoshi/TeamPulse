@@ -17,6 +17,7 @@
     <module>identity-service</module>
     <module>habit-service</module>
     <module>event-tracking-service</module>
+    <module>challenge-service</module>
   </modules>
 
   <properties>

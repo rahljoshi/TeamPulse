@@ -234,3 +234,17 @@ Assumptions:
 
 - `ChallengeProgressUpdated` requires `sourceEventId` (the `ActivityCompleted` `eventId`) and `activityDate` (`YYYY-MM-DD`). The streak Lambda copies both from the activity it just processed.
 - The Identity access token includes `name`, the user's display name. Challenge joins and individual leaderboards use that claim. They do not trust a name sent in the body.
+
+## D25 — Phase 5 Challenge Service
+
+Joining a challenge is an opt-in to showing your display name and score. The team leaderboard (`scope=team`) is visible to every authenticated user and returns `teamId` and `score`. The individual leaderboard (`scope=individual`) is visible only to participants of that challenge and returns `displayName` and `score`. It has no email and no user id. A manager who has not joined gets the same `{"error":"not_found"}` body as a missing challenge. A missing challenge and a hidden leaderboard are not distinguishable.
+
+Assumptions:
+
+- The service listens on port 8083 with context path `/api/challenges`. Controller mappings follow the habit service, so the public paths are `/api/challenges/challenges` and `/api/challenges/badges/me`. The application enables scheduling itself so the SQS poller runs. A blank queue URL makes that poll a no-op.
+- Challenge status is derived from the UTC date and `start_date` / `end_date`. It is not stored. `UPCOMING` is before the start, `ACTIVE` includes both endpoints, and `ENDED` is after the end. `q` is a case-insensitive literal contains on the title, so `%`, `_`, and `\` are not wildcards. `from` and `to` keep a challenge when its window overlaps that inclusive range.
+- `POST /challenges` is ADMIN or MANAGER. `userId`, `teamId`, and `name` on a join come from the JWT. A body that includes any of those fields is 400 `rejected_field`. A missing `teamId` is 400 `team_required`. A missing `name` is 400 `name_required`. A second join by the same user returns 200 and does not add a row.
+- Progress is an SQS poll of `challenge-progress-q`. The body is the EventBridge envelope. `detail` may be an object or a JSON string. Dedupe inserts `processed_events.source_event_id` in the same transaction as the `team_scores` and `individual_scores` updates. A duplicate key rolls that transaction back, so a redelivery adds the score once. A non-participant, an unknown challenge, or an `activityDate` outside the challenge window is logged as one JSON line (`ProgressIgnored`) and the source id is recorded, so the message is acknowledged and not retried. A malformed body is not recorded and is not deleted. The queue's existing redrive policy (`maxReceiveCount` 3) sends it to `challenge-progress-dlq`. The poller does not loop on it.
+- The score is the event `deltaScore`, added to the event's `teamId` and to the participant. The display name is the name stored at join.
+- `BadgeAwarded` is routed to `notification-q`, not `challenge-progress-q`. This phase does not consume it. `GET /badges/me` returns the caller's `user_badges` rows, which stay empty until a later phase writes them.
+- Demo challenges are inserted by Flyway `V2__Seed` only when the `dev` profile adds that migration location. Tests and local dev use it. Other profiles do not.

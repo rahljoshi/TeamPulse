@@ -1,0 +1,33 @@
+server:
+  port: 8083
+  servlet:
+    context-path: /api/challenges
+
+spring:
+  datasource:
+    url: jdbc:postgresql://localhost:5433/teampulse
+    username: teampulse
+    password: ${POSTGRES_PASSWORD:}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate.default_schema: challenge
+  flyway:
+    schemas: challenge
+    default-schema: challenge
+    create-schemas: true
+    locations: classpath:db/migration
+
+teampulse:
+  security:
+    cookie-name: tp_access
+    jwks-uri: http://localhost:8081/api/identity/.well-known/jwks.json
+  challenges:
+    endpoint: ${AWS_ENDPOINT_URL:http://localhost:4566}
+    region: ${AWS_REGION:us-east-1}
+    queue-url: ${CHALLENGE_QUEUE_URL:}
+    poll-ms: 2000
+    access-key: ${AWS_ACCESS_KEY_ID:test}
+    secret-key: ${AWS_SECRET_ACCESS_KEY:test}
