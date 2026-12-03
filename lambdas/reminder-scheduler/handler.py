@@ -11,17 +11,21 @@ from common.log import log_event
 
 
 def handler(event, context):
-    zone_name = os.environ.get("TEAMPULSE_STREAK_ZONE", "UTC")
-    today = datetime.now(ZoneInfo(zone_name)).date().isoformat()
+    today = reminder_today()
     table = boto3.resource("dynamodb").Table(os.environ["USER_STREAK_TABLE"])
     sent = 0
     start_key = None
     while True:
-        page = table.scan(**({"ExclusiveStartKey": start_key} if start_key else {}))
+        query = {
+            "IndexName": "reminder-index",
+            "KeyConditionExpression": "reminderPk = :active AND lastActivityDate < :today",
+            "ExpressionAttributeValues": {":active": "ACTIVE", ":today": today},
+        }
+        if start_key:
+            query["ExclusiveStartKey"] = start_key
+        page = table.query(**query)
         for item in page.get("Items", []):
             if int(item.get("currentStreak", 0)) <= 0:
-                continue
-            if item.get("lastActivityDate") == today:
                 continue
             if item.get("lastReminderDate") == today:
                 continue
@@ -31,8 +35,17 @@ def handler(event, context):
         start_key = page.get("LastEvaluatedKey")
         if not start_key:
             break
-    log_event("RemindersSent", count=sent, activityDate=today)
+    log_event("RemindersSent", count=sent, activityDate=today, zone=streak_zone())
     return {"sent": sent}
+
+
+def streak_zone():
+    return os.environ.get("TEAMPULSE_STREAK_ZONE", "UTC")
+
+
+def reminder_today():
+    """Calendar date in TEAMPULSE_STREAK_ZONE. The default zone is UTC."""
+    return datetime.now(ZoneInfo(streak_zone())).date().isoformat()
 
 
 def _claim_reminder(table, item, today):

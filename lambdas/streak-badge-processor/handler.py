@@ -24,7 +24,8 @@ def handler(event, context):
         validate_detail("ActivityCompleted", detail)
     except ContractError as ex:
         log_event("PoisonMessage", processor="streak-badge-processor", reason=str(ex))
-        raise
+        _quarantine(event, ex)
+        return {"poison": True}
     event_id = detail["eventId"]
     if not _claim(event_id):
         log_event("DuplicateEvent", processor="streak-badge-processor", eventId=event_id)
@@ -33,6 +34,22 @@ def handler(event, context):
     _emit_once(detail, outcome)
     log_event("StreakProcessed", eventId=event_id, currentStreak=outcome["currentStreak"])
     return {"duplicate": False, "currentStreak": outcome["currentStreak"]}
+
+
+def _quarantine(event, error):
+    try:
+        sqs = boto3.client("sqs")
+        queue_url = os.environ.get("POISON_DLQ_URL")
+        if not queue_url:
+            queue_url = sqs.get_queue_url(
+                QueueName=os.environ.get("POISON_DLQ_NAME", "lambda-dlq")
+            )["QueueUrl"]
+        sqs.send_message(
+            QueueUrl=queue_url,
+            MessageBody=json.dumps({"reason": str(error), "event": event}, default=str),
+        )
+    except Exception:
+        raise error from None
 
 
 def _claim(event_id):
@@ -144,11 +161,8 @@ def _transact(detail, outcome):
                     },
                     "UpdateExpression": (
                         "SET currentStreak = :c, longestStreak = :l, lastActivityDate = :d, "
-                        "milestones = :m, badges = :b, "
-                        "appliedEventIds = list_append(if_not_exists(appliedEventIds, :empty), :one)"
-                    ),
-                    "ConditionExpression": (
-                        "attribute_not_exists(appliedEventIds) OR NOT contains(appliedEventIds, :eid)"
+                        "milestones = :m, badges = :b, reminderPk = :active "
+                        "REMOVE appliedEventIds"
                     ),
                     "ExpressionAttributeValues": {
                         ":c": {"N": str(outcome["currentStreak"])},
@@ -156,9 +170,7 @@ def _transact(detail, outcome):
                         ":d": {"S": outcome["lastActivityDate"]},
                         ":m": {"L": [{"S": item} for item in outcome["milestones"]]},
                         ":b": {"L": [{"S": item} for item in outcome["badges"]]},
-                        ":empty": {"L": []},
-                        ":one": {"L": [{"S": event_id}]},
-                        ":eid": {"S": event_id},
+                        ":active": {"S": "ACTIVE"},
                     },
                 }
             },

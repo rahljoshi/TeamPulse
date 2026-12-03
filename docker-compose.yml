@@ -27,6 +27,7 @@ services:
       DEBUG: "0"
       EVENTBRIDGE_BUS_NAME: teampulse-bus
       AWS_DEFAULT_REGION: us-east-1
+      MARKER_SALT: ${MARKER_SALT:-local-dev-salt}
       LAMBDA_RUNTIME_EXECUTOR: docker
       LAMBDA_DOCKER_FLAGS: "-e AWS_ENDPOINT_URL=http://host.docker.internal:4566"
     volumes:

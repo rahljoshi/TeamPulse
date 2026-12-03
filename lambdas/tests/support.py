@@ -43,6 +43,33 @@ def create_table(name, partition, sort=None):
     )
 
 
+def create_streak_table():
+    boto3.client("dynamodb").create_table(
+        TableName="UserStreak",
+        AttributeDefinitions=[
+            {"AttributeName": "userId", "AttributeType": "S"},
+            {"AttributeName": "activityType", "AttributeType": "S"},
+            {"AttributeName": "reminderPk", "AttributeType": "S"},
+            {"AttributeName": "lastActivityDate", "AttributeType": "S"},
+        ],
+        KeySchema=[
+            {"AttributeName": "userId", "KeyType": "HASH"},
+            {"AttributeName": "activityType", "KeyType": "RANGE"},
+        ],
+        GlobalSecondaryIndexes=[
+            {
+                "IndexName": "reminder-index",
+                "KeySchema": [
+                    {"AttributeName": "reminderPk", "KeyType": "HASH"},
+                    {"AttributeName": "lastActivityDate", "KeyType": "RANGE"},
+                ],
+                "Projection": {"ProjectionType": "ALL"},
+            }
+        ],
+        BillingMode="PAY_PER_REQUEST",
+    )
+
+
 def activity(event_id, user, team, day, value=1, challenge=None, activity_date=None):
     detail = {
         "eventId": event_id,

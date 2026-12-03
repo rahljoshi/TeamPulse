@@ -19,9 +19,14 @@ table_exists() {
 if ! table_exists UserStreak; then
   awslocal dynamodb create-table --region "$REGION" \
     --table-name UserStreak \
-    --attribute-definitions AttributeName=userId,AttributeType=S AttributeName=activityType,AttributeType=S \
+    --attribute-definitions AttributeName=userId,AttributeType=S AttributeName=activityType,AttributeType=S AttributeName=reminderPk,AttributeType=S AttributeName=lastActivityDate,AttributeType=S \
     --key-schema AttributeName=userId,KeyType=HASH AttributeName=activityType,KeyType=RANGE \
+    --global-secondary-indexes '[{"IndexName":"reminder-index","KeySchema":[{"AttributeName":"reminderPk","KeyType":"HASH"},{"AttributeName":"lastActivityDate","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}}]' \
     --billing-mode PAY_PER_REQUEST
+elif ! awslocal dynamodb describe-table --table-name UserStreak --region "$REGION" --query "Table.GlobalSecondaryIndexes[].IndexName" --output text | grep -q reminder-index; then
+  awslocal dynamodb update-table --region "$REGION" --table-name UserStreak \
+    --attribute-definitions AttributeName=userId,AttributeType=S AttributeName=activityType,AttributeType=S AttributeName=reminderPk,AttributeType=S AttributeName=lastActivityDate,AttributeType=S \
+    --global-secondary-index-updates '[{"Create":{"IndexName":"reminder-index","KeySchema":[{"AttributeName":"reminderPk","KeyType":"HASH"},{"AttributeName":"lastActivityDate","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}}}]'
 fi
 if ! table_exists UserDailyStat; then
   awslocal dynamodb create-table --region "$REGION" \
@@ -151,7 +156,7 @@ PY
     awslocal lambda create-function --function-name "$name" --region "$REGION" \
       --runtime python3.12 --handler handler.handler --role "$ROLE" \
       --timeout 30 --zip-file "fileb://${zip_path}" \
-      --environment "Variables={USER_STREAK_TABLE=UserStreak,USER_DAILY_STAT_TABLE=UserDailyStat,TEAM_DAILY_AGGREGATE_TABLE=TeamDailyAggregate,PROCESSED_EVENTS_TABLE=ProcessedEvents,TEAM_ACTIVE_MARKER_TABLE=TeamActiveMarker,EVENT_BUS_NAME=$BUS_NAME,MARKER_SALT=teampulse-local,TEAMPULSE_STREAK_ZONE=UTC,AWS_ENDPOINT_URL=$ENDPOINT,AWS_DEFAULT_REGION=$REGION,AWS_ACCESS_KEY_ID=test,AWS_SECRET_ACCESS_KEY=test}" >/dev/null
+      --environment "Variables={USER_STREAK_TABLE=UserStreak,USER_DAILY_STAT_TABLE=UserDailyStat,TEAM_DAILY_AGGREGATE_TABLE=TeamDailyAggregate,PROCESSED_EVENTS_TABLE=ProcessedEvents,TEAM_ACTIVE_MARKER_TABLE=TeamActiveMarker,EVENT_BUS_NAME=$BUS_NAME,MARKER_SALT=$MARKER_SALT,TEAMPULSE_STREAK_ZONE=UTC,AWS_ENDPOINT_URL=$ENDPOINT,AWS_DEFAULT_REGION=$REGION,AWS_ACCESS_KEY_ID=test,AWS_SECRET_ACCESS_KEY=test}" >/dev/null
   fi
   arn="$(awslocal lambda get-function --function-name "$name" --region "$REGION" --query Configuration.FunctionArn --output text)"
   awslocal lambda add-permission --function-name "$name" --region "$REGION" \
@@ -160,7 +165,9 @@ PY
   printf '%s' "$arn"
 }
 
-if deploy_lambda streak-badge-processor streak-badge-processor \
+if [ -z "${MARKER_SALT:-}" ]; then
+  echo '{"event":"LocalStackLambdaSkipped","reason":"MARKER_SALT is not set"}'
+elif deploy_lambda streak-badge-processor streak-badge-processor \
   && deploy_lambda analytics-aggregator analytics-aggregator \
   && deploy_lambda reminder-scheduler reminder-scheduler; then
   STREAK_ARN="$(awslocal lambda get-function --function-name streak-badge-processor --region "$REGION" --query Configuration.FunctionArn --output text)"

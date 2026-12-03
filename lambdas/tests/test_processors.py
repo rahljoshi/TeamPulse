@@ -5,7 +5,6 @@ from pathlib import Path
 import boto3
 import pytest
 
-from common.contract import ContractError
 from tests.support import activity, analytics, reminder, run_both, streak
 
 REPO = Path(__file__).resolve().parents[2]
@@ -89,7 +88,7 @@ def test_replay_same_event_changes_nothing(aws_tables, monkeypatch):
     run_both(detail)
     item = _streak_item()
     assert int(item["currentStreak"]) == 1
-    assert len(item["appliedEventIds"]) == 1
+    assert "appliedEventIds" not in item
     rows = _aggregate()
     assert len(rows) == 1
     assert int(rows[0]["totalCount"]) == 1
@@ -179,7 +178,7 @@ def test_retry_after_partial_failure_completes_once(aws_tables, monkeypatch):
     assert sent == []
     streak.handler(detail, None)
     assert int(_streak_item()["currentStreak"]) == 1
-    assert len(_streak_item()["appliedEventIds"]) == 1
+    assert "appliedEventIds" not in _streak_item()
     assert [entry["DetailType"] for entry in sent] == ["BadgeAwarded", "ChallengeProgressUpdated"]
     processed = boto3.resource("dynamodb").Table("ProcessedEvents").get_item(
         Key={"eventId": detail["eventId"]}
@@ -188,11 +187,15 @@ def test_retry_after_partial_failure_completes_once(aws_tables, monkeypatch):
 
 
 def test_invalid_detail_is_poison(aws_tables):
-    with pytest.raises(ContractError):
-        streak.handler({"detail": {"eventId": "not-a-uuid"}}, None)
+    sqs = boto3.client("sqs")
+    queue_url = sqs.create_queue(QueueName="lambda-dlq")["QueueUrl"]
+    result = streak.handler({"detail": {"eventId": "not-a-uuid"}}, None)
+    assert result == {"poison": True}
+    messages = sqs.receive_message(QueueUrl=queue_url)
+    assert messages["Messages"]
     assert boto3.resource("dynamodb").Table("UserStreak").scan()["Count"] == 0
-    with pytest.raises(ContractError):
-        analytics.handler({"detail": {"activityType": "RUN"}}, None)
+    analytics_result = analytics.handler({"detail": {"activityType": "RUN"}}, None)
+    assert analytics_result == {"poison": True}
     assert boto3.resource("dynamodb").Table("TeamDailyAggregate").scan()["Count"] == 0
 
 
@@ -208,6 +211,7 @@ def test_reminder_emits_once_for_a_streak_with_no_activity_today(aws_tables, mon
             "currentStreak": 4,
             "longestStreak": 4,
             "lastActivityDate": yesterday,
+            "reminderPk": "ACTIVE",
         }
     )
     table.put_item(
@@ -217,6 +221,16 @@ def test_reminder_emits_once_for_a_streak_with_no_activity_today(aws_tables, mon
             "currentStreak": 2,
             "longestStreak": 2,
             "lastActivityDate": today,
+            "reminderPk": "ACTIVE",
+        }
+    )
+    table.put_item(
+        Item={
+            "userId": "00000000-0000-4000-8000-000000000044",
+            "activityType": "RUN",
+            "currentStreak": 9,
+            "longestStreak": 9,
+            "lastActivityDate": yesterday,
         }
     )
     first = reminder.handler({}, None)
@@ -227,6 +241,75 @@ def test_reminder_emits_once_for_a_streak_with_no_activity_today(aws_tables, mon
     body = json.loads(sent[0]["Detail"])
     assert body == {"userId": USER}
     assert sent[0]["Source"] == "teampulse.scheduler"
+    assert reminder.reminder_today() == today
+
+
+def test_streak_row_stays_bounded_after_many_events(aws_tables, monkeypatch):
+    _capture(monkeypatch)
+    for index in range(40):
+        run_both(
+            activity(
+                f"00000000-0000-4000-8000-{index + 1:012d}",
+                USER,
+                TEAM,
+                "2026-12-02",
+                activity_date="2026-12-02",
+            )
+        )
+    item = _streak_item()
+    raw = json.dumps(item, default=str)
+    assert "appliedEventIds" not in item
+    assert len(raw) < 2000
+
+
+def test_marker_salt_comes_from_config(aws_tables, monkeypatch):
+    source = (REPO / "lambdas" / "analytics-aggregator" / "handler.py").read_text(encoding="utf-8")
+    assert "teampulse-local" not in source
+    monkeypatch.delenv("MARKER_SALT", raising=False)
+    monkeypatch.delenv("MARKER_SALT_SECRET", raising=False)
+    detail = activity(
+        "00000000-0000-4000-8000-000000000071",
+        USER,
+        TEAM,
+        "2026-12-02",
+        activity_date="2026-12-02",
+    )
+    with pytest.raises(RuntimeError, match="MARKER_SALT"):
+        analytics.handler(detail, None)
+    boto3.client("secretsmanager").create_secret(Name="marker-salt", SecretString="secret-salt")
+    monkeypatch.setenv("MARKER_SALT_SECRET", "marker-salt")
+    analytics.handler(detail, None)
+    monkeypatch.delenv("MARKER_SALT_SECRET")
+    monkeypatch.setenv("MARKER_SALT", "env-salt")
+    analytics.handler(
+        activity(
+            "00000000-0000-4000-8000-000000000072",
+            "00000000-0000-4000-8000-000000000055",
+            TEAM,
+            "2026-12-02",
+            activity_date="2026-12-02",
+        ),
+        None,
+    )
+    markers = boto3.resource("dynamodb").Table("TeamActiveMarker").scan()["Items"]
+    assert len(markers) == 2
+    assert markers[0]["markerId"] != markers[1]["markerId"]
+
+
+def test_gitignore_excludes_python_bytecode():
+    text = (REPO / ".gitignore").read_text(encoding="utf-8")
+    assert "__pycache__/" in text
+    assert "*.pyc" in text
+
+
+def test_lambda_targets_have_retry_and_dlq():
+    script = (REPO / "scripts" / "localstack-init.sh").read_text(encoding="utf-8")
+    for rule in ("activity-to-streak", "activity-to-analytics", "reminder-daily"):
+        assert rule in script
+    assert script.count("RetryPolicy") >= 3
+    assert script.count("DeadLetterConfig") >= 3
+    assert "MaximumRetryAttempts" in script
+    assert "lambda-dlq" in script
 
 
 def test_init_script_sets_dlq_and_max_receive_count():

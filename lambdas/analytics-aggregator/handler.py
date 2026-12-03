@@ -1,4 +1,5 @@
 import hashlib
+import json
 import os
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -17,7 +18,20 @@ def handler(event, context):
         validate_detail("ActivityCompleted", detail)
     except ContractError as ex:
         log_event("PoisonMessage", processor="analytics-aggregator", reason=str(ex))
-        raise
+        try:
+            sqs = boto3.client("sqs")
+            queue_url = os.environ.get("POISON_DLQ_URL")
+            if not queue_url:
+                queue_url = sqs.get_queue_url(
+                    QueueName=os.environ.get("POISON_DLQ_NAME", "lambda-dlq")
+                )["QueueUrl"]
+            sqs.send_message(
+                QueueUrl=queue_url,
+                MessageBody=json.dumps({"reason": str(ex), "event": event}, default=str),
+            )
+        except Exception:
+            raise ex from None
+        return {"poison": True}
     event_id = "analytics#" + detail["eventId"]
     if not _claim(event_id):
         log_event("DuplicateEvent", processor="analytics-aggregator", eventId=detail["eventId"])
@@ -106,9 +120,7 @@ def _team_totals(event_id, detail, day):
 
 
 def _active_member(event_id, detail, day):
-    digest = hashlib.sha256(
-        f"{os.environ.get('MARKER_SALT', 'teampulse-local')}|{detail['userId']}|{day}".encode()
-    ).hexdigest()
+    digest = hashlib.sha256(f"{_salt()}|{detail['userId']}|{day}".encode()).hexdigest()
     marker = _table(os.environ["TEAM_ACTIVE_MARKER_TABLE"])
     try:
         marker.put_item(
@@ -149,6 +161,19 @@ def _active_member(event_id, detail, day):
     except ClientError as ex:
         if ex.response["Error"]["Code"] != "TransactionCanceledException":
             raise
+
+
+def _salt():
+    configured = os.environ.get("MARKER_SALT")
+    if configured:
+        return configured
+    secret_id = os.environ.get("MARKER_SALT_SECRET")
+    if not secret_id:
+        raise RuntimeError("MARKER_SALT is not configured")
+    value = boto3.client("secretsmanager").get_secret_value(SecretId=secret_id)["SecretString"]
+    if not value:
+        raise RuntimeError("MARKER_SALT is empty")
+    return value
 
 
 def _table(name):

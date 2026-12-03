@@ -4,13 +4,13 @@ import boto3
 import pytest
 from moto import mock_aws
 
-from tests.support import create_table
+from tests.support import create_streak_table, create_table
 
 
 @pytest.fixture
 def aws_tables():
     with mock_aws():
-        create_table("UserStreak", "userId", "activityType")
+        create_streak_table()
         create_table("UserDailyStat", "userId", "sk")
         create_table("TeamDailyAggregate", "teamId", "sk")
         create_table("ProcessedEvents", "eventId")

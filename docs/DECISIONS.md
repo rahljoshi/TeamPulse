@@ -222,3 +222,10 @@ Assumptions:
 - `reminder-scheduler` runs daily. It emits `ReminderDue` for a `UserStreak` row whose streak is above 0 and whose last activity is not today. It does not read notification preferences. The Notification Service applies those later. A second run the same day does not emit again.
 - Invalid details are logged as `PoisonMessage` and raised. EventBridge retries at most twice, then the Lambda target DLQ receives the event. Both worker queues use a DLQ with `maxReceiveCount` 3. Logs are one JSON object per line.
 - LocalStack's Lambda executor needs the Docker socket, which Compose mounts. If function deploy fails, the init script logs `LocalStackLambdaSkipped` and leaves the bus, tables, and queues in place. The handlers remain fully covered by pytest.
+
+## D23 — Phase 4 follow-up
+
+- `MARKER_SALT` is required. Locally it is an environment variable (`MARKER_SALT` in Compose, overridable). In AWS the function reads `MARKER_SALT_SECRET` from Secrets Manager when the env var is absent. The hash function has no built-in salt.
+- Reminder selection queries the `reminder-index` on `UserStreak` (`reminderPk = ACTIVE`, `lastActivityDate` before today). It does not scan the table. "Today" is the calendar date in `TEAMPULSE_STREAK_ZONE`, and that zone defaults to UTC.
+- Streak dedupe lives only on `ProcessedEvents`. `UserStreak` no longer appends `appliedEventIds`, so the row does not grow with every event.
+- Each Lambda target retries at most twice and then sends the event to `lambda-dlq`.
