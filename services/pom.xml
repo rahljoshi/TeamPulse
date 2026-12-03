@@ -18,6 +18,7 @@
     <module>habit-service</module>
     <module>event-tracking-service</module>
     <module>challenge-service</module>
+    <module>insight-service</module>
   </modules>
 
   <properties>

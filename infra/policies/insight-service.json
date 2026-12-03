@@ -1,0 +1,15 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ReadInsightTables",
+      "Effect": "Allow",
+      "Action": ["dynamodb:Query", "dynamodb:GetItem"],
+      "Resource": [
+        "arn:aws:dynamodb:*:*:table/UserStreak",
+        "arn:aws:dynamodb:*:*:table/UserDailyStat",
+        "arn:aws:dynamodb:*:*:table/TeamDailyAggregate"
+      ]
+    }
+  ]
+}

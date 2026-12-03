@@ -47,6 +47,7 @@ def handler(event, context):
         ExpressionAttributeValues={":done": "done"},
     )
     log_event("AggregateProcessed", eventId=detail["eventId"], activityDate=day)
+    _remember_team(detail["teamId"])
     return {"duplicate": False}
 
 
@@ -161,6 +162,14 @@ def _active_member(event_id, detail, day):
     except ClientError as ex:
         if ex.response["Error"]["Code"] != "TransactionCanceledException":
             raise
+
+
+def _remember_team(team_id):
+    _table(os.environ["TEAM_DAILY_AGGREGATE_TABLE"]).update_item(
+        Key={"teamId": "__registry__", "sk": "teams"},
+        UpdateExpression="ADD teamIds :t",
+        ExpressionAttributeValues={":t": {team_id}},
+    )
 
 
 def _salt():

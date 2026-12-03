@@ -21,7 +21,8 @@ def _streak_item():
 
 
 def _aggregate():
-    return boto3.resource("dynamodb").Table("TeamDailyAggregate").scan()["Items"]
+    items = boto3.resource("dynamodb").Table("TeamDailyAggregate").scan()["Items"]
+    return [item for item in items if item.get("teamId") != "__registry__"]
 
 
 def _capture(monkeypatch):
@@ -122,6 +123,11 @@ def test_team_daily_aggregate_has_no_user_identifiers(aws_tables, monkeypatch):
         assert other not in raw
         assert "userId" not in row
         assert "markerId" not in row
+    registry = boto3.resource("dynamodb").Table("TeamDailyAggregate").get_item(
+        Key={"teamId": "__registry__", "sk": "teams"}
+    )["Item"]
+    assert TEAM in registry["teamIds"]
+    assert USER not in registry["teamIds"]
 
 
 def test_same_day_gap_and_older_event(aws_tables, monkeypatch):

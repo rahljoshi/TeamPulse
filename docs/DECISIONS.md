@@ -256,3 +256,17 @@ Assumptions:
 - `BadgeAwarded` is delivered to `notification-q` and to `challenge-badge-q`. The badge queue has a DLQ with `maxReceiveCount` 3. The Challenge Service writes `user_badges` and dedupes on `(user_id, badge_id)` for the catalog code. The catalog rows are `FIRST_ACTIVITY`, `STREAK_3`, `STREAK_7`, and `STREAK_30`, the same codes the Lambda emits. `GET /badges/me` returns those awards.
 - Activity is self-reported. The mitigation is a cap on points per user, per challenge, per activity date. The default is 10 (`CHALLENGE_DAILY_POINT_CAP`). Points above the cap are not added, and the consumer logs `DailyCap`. The source event is still recorded so a redelivery does not retry the overflow.
 - An `activityDate` before the participant's join date does not count. The join date is the UTC calendar date of `joined_at`. The same day counts. The consumer logs `ProgressIgnored` with reason `before_join`.
+
+## D27 — Phase 6 Insight Service
+
+The team and org endpoints read `TeamDailyAggregate` only. They do not read `UserStreak`, `UserDailyStat`, or `TeamActiveMarker`. `/insights/me` queries the caller's `UserStreak` and `UserDailyStat` by the JWT `sub`. A day is `{"date", "activityType", "suppressed": true}` with no numbers when `activeMembers` is below `MIN_COHORT_SIZE` (default 5). Totals add only the days that are not suppressed. If every returned day is suppressed, the body says so and omits totals.
+
+Assumptions:
+
+- The service listens on port 8085 with context path `/api/insights`. Mappings follow the other services, so the public paths are `/api/insights/insights/me`, `/api/insights/insights/team/{teamId}`, and `/api/insights/insights/org`.
+- There is no RDS schema. DynamoDB access is `Query` and `GetItem` only. The IAM policy is `infra/policies/insight-service.json`: those two actions on `UserStreak`, `UserDailyStat`, and `TeamDailyAggregate`. It does not allow `Scan` and it does not name `TeamActiveMarker`.
+- The org view needs the set of team ids. Scanning `TeamDailyAggregate` is not allowed. The analytics Lambda adds each team id to one item, `teamId=__registry__`, `sk=teams`, with a string set `teamIds`. The Insight Service loads that item with `GetItem` and then queries each team. The registry id is not a team, and it is not returned as a leaderboard or a user.
+- A missing `from` or `to` means the last 30 days through today UTC, inclusive. A window longer than 90 days is 400 `window_too_large`.
+- A manager may read only `teamId` from the JWT. A manager with no `teamId` is 403, as is an employee on the team or org endpoints. Admin may read any team and the org view.
+- `scripts/seed-insights.py` is a dev-only loader for local DynamoDB. It writes 14 days for Alpha (6 active members, shown) and Tiny (3, suppressed), plus one caller's streak and daily counts. It is not part of startup and must not be pointed at AWS.
+

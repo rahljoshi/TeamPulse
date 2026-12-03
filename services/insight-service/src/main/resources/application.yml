@@ -1,0 +1,19 @@
+server:
+  port: 8085
+  servlet:
+    context-path: /api/insights
+
+teampulse:
+  security:
+    cookie-name: tp_access
+    jwks-uri: http://localhost:8081/api/identity/.well-known/jwks.json
+  insights:
+    endpoint: ${AWS_ENDPOINT_URL:http://localhost:4566}
+    region: ${AWS_REGION:us-east-1}
+    access-key: ${AWS_ACCESS_KEY_ID:test}
+    secret-key: ${AWS_SECRET_ACCESS_KEY:test}
+    min-cohort-size: ${MIN_COHORT_SIZE:5}
+    max-window-days: 90
+    streak-table: UserStreak
+    daily-stat-table: UserDailyStat
+    aggregate-table: TeamDailyAggregate
