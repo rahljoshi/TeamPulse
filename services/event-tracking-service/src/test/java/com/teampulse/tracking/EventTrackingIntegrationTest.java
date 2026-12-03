@@ -13,10 +13,16 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.networknt.schema.JsonSchema;
 import com.networknt.schema.JsonSchemaFactory;
 import com.networknt.schema.SpecVersion;
+import com.teampulse.security.AuthenticatedUser;
+import com.teampulse.security.Role;
 import com.teampulse.tracking.event.ActivityEventRepository;
+import com.teampulse.tracking.event.EventService;
 import com.teampulse.tracking.outbox.FakeOutboxTransport;
+import com.teampulse.tracking.outbox.OutboxCleanup;
+import com.teampulse.tracking.outbox.OutboxEntity;
 import com.teampulse.tracking.outbox.OutboxPublisher;
 import com.teampulse.tracking.outbox.OutboxRepository;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.KeyPair;
@@ -25,12 +31,19 @@ import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
@@ -64,7 +77,8 @@ class EventTrackingIntegrationTest {
     registry.add("spring.datasource.username", POSTGRES::getUsername);
     registry.add("spring.datasource.password", POSTGRES::getPassword);
     registry.add("teampulse.security.public-key-pem", () -> TestJwt.publicPem(KEYS));
-    registry.add("spring.task.scheduling.enabled", () -> "false");
+    registry.add("teampulse.events.retry-backoff", () -> "0s");
+    registry.add("teampulse.events.max-attempts", () -> "5");
   }
 
   @Autowired private MockMvc mockMvc;
@@ -72,13 +86,17 @@ class EventTrackingIntegrationTest {
   @Autowired private ActivityEventRepository events;
   @Autowired private OutboxRepository outbox;
   @Autowired private OutboxPublisher publisher;
+  @Autowired private OutboxCleanup cleanup;
+  @Autowired private EventService eventService;
   @Autowired private FakeOutboxTransport transport;
 
   @BeforeEach
   void resetTransport() {
     transport.reset();
     for (int i = 0; i < 20; i++) {
-      boolean pending = outbox.findAll().stream().anyMatch(row -> row.getPublishedAt() == null);
+      boolean pending =
+          outbox.findAll().stream()
+              .anyMatch(row -> row.getPublishedAt() == null && row.getFailedAt() == null);
       if (!pending) {
         break;
       }
@@ -93,7 +111,8 @@ class EventTrackingIntegrationTest {
     UUID other = UUID.randomUUID();
     UUID team = UUID.randomUUID();
     UUID habit = UUID.randomUUID();
-    String first = record(user, team, habit, "same-key", "RUN", "1.5", null, Instant.now());
+    Instant occurred = Instant.now().truncatedTo(ChronoUnit.MILLIS);
+    String first = record(user, team, habit, "same-key", "RUN", "1.5", null, occurred);
     String replay =
         mockMvc
             .perform(
@@ -101,7 +120,7 @@ class EventTrackingIntegrationTest {
                     .header(HttpHeaders.AUTHORIZATION, bearer(user, team))
                     .header("Idempotency-Key", "same-key")
                     .contentType(MediaType.APPLICATION_JSON)
-                    .content(body(habit, "RUN", "9", null, Instant.now())))
+                    .content(body(habit, "RUN", "1.5", null, occurred)))
             .andExpect(status().isOk())
             .andReturn()
             .getResponse()
@@ -117,6 +136,58 @@ class EventTrackingIntegrationTest {
     record(other, team, habit, "same-key", "RUN", "2", null, Instant.now());
     assertThat(events.countByIdempotencyKey("same-key")).isEqualTo(2);
     assertThat(events.countByUserId(other)).isEqualTo(1);
+  }
+
+  @Test
+  void repeatedKeyWithADifferentBodyReturnsConflict() throws Exception {
+    UUID user = UUID.randomUUID();
+    UUID team = UUID.randomUUID();
+    UUID habit = UUID.randomUUID();
+    Instant occurred = Instant.now().truncatedTo(ChronoUnit.MILLIS);
+    record(user, team, habit, "changed", "RUN", "1.5", null, occurred);
+    mockMvc
+        .perform(
+            post("/events")
+                .header(HttpHeaders.AUTHORIZATION, bearer(user, team))
+                .header("Idempotency-Key", "changed")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(body(habit, "RUN", "9", null, occurred)))
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.error").value("idempotency_conflict"));
+    assertThat(events.countByUserId(user)).isEqualTo(1);
+  }
+
+  @Test
+  void concurrentSameKeyCreatesOneRow() throws Exception {
+    UUID user = UUID.randomUUID();
+    UUID team = UUID.randomUUID();
+    Instant occurred = Instant.now().truncatedTo(ChronoUnit.MILLIS);
+    JsonNode body = json.readTree(body(UUID.randomUUID(), "RUN", "1", null, occurred));
+    AuthenticatedUser caller = new AuthenticatedUser(user, Role.EMPLOYEE, team);
+    ExecutorService pool = Executors.newFixedThreadPool(2);
+    CountDownLatch start = new CountDownLatch(1);
+    try {
+      Future<EventService.RecordResult> first =
+          pool.submit(
+              () -> {
+                start.await();
+                return eventService.record(caller, "race", body);
+              });
+      Future<EventService.RecordResult> second =
+          pool.submit(
+              () -> {
+                start.await();
+                return eventService.record(caller, "race", body);
+              });
+      start.countDown();
+      EventService.RecordResult left = first.get(10, TimeUnit.SECONDS);
+      EventService.RecordResult right = second.get(10, TimeUnit.SECONDS);
+      assertThat(left.event().id()).isEqualTo(right.event().id());
+      assertThat(List.of(left.created(), right.created())).containsExactlyInAnyOrder(true, false);
+      assertThat(events.countByUserId(user)).isEqualTo(1);
+    } finally {
+      pool.shutdownNow();
+    }
   }
 
   @Test
@@ -255,6 +326,7 @@ class EventTrackingIntegrationTest {
     JsonNode payload = json.readTree(outbox.findById(id).orElseThrow().getPayloadJson());
     assertThat(payload.has("challengeId")).isTrue();
     assertThat(payload.has("userId")).isTrue();
+    assertThat(payload.has("activityDate")).isFalse();
     assertThat(validate(payload)).isEmpty();
 
     String withoutChallenge =
@@ -266,38 +338,75 @@ class EventTrackingIntegrationTest {
   }
 
   @Test
-  void outboxSurvivesAFailedPublishAndRetriesPartialFailures() throws Exception {
+  void outboxRowSurvivesACrashAndIsDeliveredAfterRestart() throws Exception {
     UUID user = UUID.randomUUID();
     UUID team = UUID.randomUUID();
-    UUID habit = UUID.randomUUID();
-    String created = record(user, team, habit, "kill", "RUN", "1", null, Instant.now());
+    String created = record(user, team, UUID.randomUUID(), "kill", "RUN", "1", null, Instant.now());
     UUID id = UUID.fromString(json.readTree(created).get("id").asText());
     transport.failNext(new IllegalStateException("killed"));
     assertThatThrownBy(() -> publisher.publishPending())
         .isInstanceOf(IllegalStateException.class)
         .hasMessage("killed");
     assertThat(outbox.findById(id).orElseThrow().getPublishedAt()).isNull();
+    assertThat(outbox.findById(id).orElseThrow().getAttempts()).isZero();
 
     publisher.publishPending();
     assertThat(outbox.findById(id).orElseThrow().getPublishedAt()).isNotNull();
     assertThat(transport.attempts()).containsExactly(id);
+  }
 
+  @Test
+  void failedPutEventsLeavesTheRowUnpublishedUntilTheNextPass() throws Exception {
+    UUID user = UUID.randomUUID();
+    UUID team = UUID.randomUUID();
+    String created =
+        record(user, team, UUID.randomUUID(), "throw-batch", "RUN", "1", null, Instant.now());
+    UUID id = UUID.fromString(json.readTree(created).get("id").asText());
+    transport.failNext(new IllegalStateException("put-events-failed"));
+    assertThatThrownBy(() -> publisher.publishPending()).isInstanceOf(IllegalStateException.class);
+    assertThat(outbox.findById(id).orElseThrow().getPublishedAt()).isNull();
+    publisher.publishPending();
+    assertThat(outbox.findById(id).orElseThrow().getPublishedAt()).isNotNull();
+  }
+
+  @Test
+  void failedEntryCountLeavesThatEntryUnpublishedUntilTheNextPass() throws Exception {
+    UUID user = UUID.randomUUID();
+    UUID team = UUID.randomUUID();
+    UUID habit = UUID.randomUUID();
     String second = record(user, team, habit, "partial-a", "RUN", "1", null, Instant.now());
     String third = record(user, team, habit, "partial-b", "RUN", "1", null, Instant.now());
     UUID secondId = UUID.fromString(json.readTree(second).get("id").asText());
     UUID thirdId = UUID.fromString(json.readTree(third).get("id").asText());
-    transport.reset();
     transport.script(List.of(true, false));
     publisher.publishPending();
     assertThat(outbox.findById(secondId).orElseThrow().getPublishedAt()).isNotNull();
     assertThat(outbox.findById(thirdId).orElseThrow().getPublishedAt()).isNull();
+    assertThat(outbox.findById(thirdId).orElseThrow().getAttempts()).isEqualTo(1);
     publisher.publishPending();
     assertThat(outbox.findById(thirdId).orElseThrow().getPublishedAt()).isNotNull();
     assertThat(transport.attempts()).containsExactly(secondId, thirdId, thirdId);
   }
 
   @Test
-  void skipLockedKeepsASecondPublisherFromDoubleSending() throws Exception {
+  void retriedPublishKeepsTheSameEventId() throws Exception {
+    UUID user = UUID.randomUUID();
+    UUID team = UUID.randomUUID();
+    String created =
+        record(user, team, UUID.randomUUID(), "stable", "RUN", "1", null, Instant.now());
+    UUID id = UUID.fromString(json.readTree(created).get("id").asText());
+    transport.script(List.of(false));
+    publisher.publishPending();
+    publisher.publishPending();
+    assertThat(transport.payloads()).hasSize(2);
+    assertThat(json.readTree(transport.payloads().get(0)).get("eventId").asText())
+        .isEqualTo(id.toString())
+        .isEqualTo(json.readTree(transport.payloads().get(1)).get("eventId").asText());
+    assertThat(transport.payloads().get(0)).isEqualTo(transport.payloads().get(1));
+  }
+
+  @Test
+  void twoPublishersDoNotDoublePublishTheSameRow() throws Exception {
     UUID user = UUID.randomUUID();
     UUID team = UUID.randomUUID();
     String created = record(user, team, UUID.randomUUID(), "lock", "RUN", "1", null, Instant.now());
@@ -314,6 +423,104 @@ class EventTrackingIntegrationTest {
     first.join(5000);
     assertThat(transport.attempts()).containsExactly(id);
     assertThat(outbox.findById(id).orElseThrow().getPublishedAt()).isNotNull();
+  }
+
+  @Test
+  @ExtendWith(OutputCaptureExtension.class)
+  void poisonRowStopsAfterMaxAttempts(CapturedOutput output) throws Exception {
+    UUID user = UUID.randomUUID();
+    UUID team = UUID.randomUUID();
+    String created =
+        record(user, team, UUID.randomUUID(), "poison", "RUN", "1", null, Instant.now());
+    UUID id = UUID.fromString(json.readTree(created).get("id").asText());
+    for (int attempt = 0; attempt < 5; attempt++) {
+      transport.script(List.of(false));
+      publisher.publishPending();
+    }
+    OutboxEntity row = outbox.findById(id).orElseThrow();
+    assertThat(row.getPublishedAt()).isNull();
+    assertThat(row.getFailedAt()).isNotNull();
+    assertThat(row.getAttempts()).isEqualTo(5);
+    assertThat(output).contains("OutboxPublishFailed").contains(id.toString());
+    int sends = transport.attempts().size();
+    publisher.publishPending();
+    assertThat(transport.attempts()).hasSize(sends);
+  }
+
+  @Test
+  void poisonRowDoesNotBlockTheRestOfTheBatch() throws Exception {
+    UUID user = UUID.randomUUID();
+    UUID team = UUID.randomUUID();
+    UUID habit = UUID.randomUUID();
+    String bad = record(user, team, habit, "bad", "RUN", "1", null, Instant.now());
+    String good = record(user, team, habit, "good", "RUN", "1", null, Instant.now());
+    UUID badId = UUID.fromString(json.readTree(bad).get("id").asText());
+    UUID goodId = UUID.fromString(json.readTree(good).get("id").asText());
+    transport.script(List.of(false, true));
+    publisher.publishPending();
+    assertThat(outbox.findById(badId).orElseThrow().getPublishedAt()).isNull();
+    assertThat(outbox.findById(goodId).orElseThrow().getPublishedAt()).isNotNull();
+  }
+
+  @Test
+  void publisherSendsAtMostTenEntries() throws Exception {
+    UUID user = UUID.randomUUID();
+    UUID team = UUID.randomUUID();
+    UUID habit = UUID.randomUUID();
+    for (int i = 0; i < 11; i++) {
+      record(user, team, habit, "batch-" + i, "RUN", "1", null, Instant.now());
+    }
+    publisher.publishPending();
+    assertThat(transport.attempts()).hasSize(10);
+    long unpublished =
+        outbox.findAll().stream()
+            .filter(row -> row.getPublishedAt() == null && row.getFailedAt() == null)
+            .count();
+    assertThat(unpublished).isEqualTo(1);
+  }
+
+  @Test
+  void oversizedEntryIsFailedWithoutBlockingTheBatch() throws Exception {
+    UUID user = UUID.randomUUID();
+    UUID team = UUID.randomUUID();
+    String created = record(user, team, UUID.randomUUID(), "fits", "RUN", "1", null, Instant.now());
+    UUID goodId = UUID.fromString(json.readTree(created).get("id").asText());
+    UUID hugeId = UUID.randomUUID();
+    String huge = "x".repeat(OutboxPublisher.ENTRY_MAX_BYTES + 1);
+    outbox.save(new OutboxEntity(hugeId, "ActivityCompleted", huge, Instant.EPOCH, null));
+    publisher.publishPending();
+    assertThat(outbox.findById(hugeId).orElseThrow().getFailedAt()).isNotNull();
+    assertThat(outbox.findById(goodId).orElseThrow().getPublishedAt()).isNotNull();
+    assertThat(transport.attempts()).containsExactly(goodId);
+    assertThat(huge.getBytes(StandardCharsets.UTF_8).length)
+        .isGreaterThan(OutboxPublisher.ENTRY_MAX_BYTES);
+  }
+
+  @Test
+  void cleanupDeletesRowsPublishedMoreThanSevenDaysAgo() {
+    Instant now = Instant.now();
+    UUID oldId = UUID.randomUUID();
+    UUID recentId = UUID.randomUUID();
+    UUID pendingId = UUID.randomUUID();
+    outbox.save(
+        new OutboxEntity(
+            oldId,
+            "ActivityCompleted",
+            "{}",
+            now.minus(8, ChronoUnit.DAYS),
+            now.minus(8, ChronoUnit.DAYS)));
+    outbox.save(
+        new OutboxEntity(
+            recentId,
+            "ActivityCompleted",
+            "{}",
+            now.minus(1, ChronoUnit.DAYS),
+            now.minus(1, ChronoUnit.DAYS)));
+    outbox.save(new OutboxEntity(pendingId, "ActivityCompleted", "{}", now, null));
+    cleanup.deleteExpired();
+    assertThat(outbox.findById(oldId)).isEmpty();
+    assertThat(outbox.findById(recentId)).isPresent();
+    assertThat(outbox.findById(pendingId)).isPresent();
   }
 
   private String record(

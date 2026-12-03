@@ -25,6 +25,15 @@ public class OutboxEntity {
   @Column(name = "published_at")
   private Instant publishedAt;
 
+  @Column(nullable = false)
+  private int attempts;
+
+  @Column(name = "next_attempt_at")
+  private Instant nextAttemptAt;
+
+  @Column(name = "failed_at")
+  private Instant failedAt;
+
   protected OutboxEntity() {}
 
   public OutboxEntity(
@@ -58,5 +67,29 @@ public class OutboxEntity {
 
   public void setPublishedAt(Instant publishedAt) {
     this.publishedAt = publishedAt;
+  }
+
+  public int getAttempts() {
+    return attempts;
+  }
+
+  public void setAttempts(int attempts) {
+    this.attempts = attempts;
+  }
+
+  public Instant getNextAttemptAt() {
+    return nextAttemptAt;
+  }
+
+  public void setNextAttemptAt(Instant nextAttemptAt) {
+    this.nextAttemptAt = nextAttemptAt;
+  }
+
+  public Instant getFailedAt() {
+    return failedAt;
+  }
+
+  public void setFailedAt(Instant failedAt) {
+    this.failedAt = failedAt;
   }
 }

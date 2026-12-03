@@ -184,9 +184,19 @@ Assumptions:
 - Context path is `/api/events`. Mappings are `POST /events` and `GET /events/me`.
 - `userId` and `teamId` come from the JWT. A body that includes either field is 400 `rejected_field`. A missing `teamId` claim is 400 `team_required`, because the `ActivityCompleted` schema requires `teamId`.
 - The service does not call Habit Service. `habitId` is stored as given. The caller can only attribute the event to themselves, because the user id is the JWT subject. A later phase can check that the habit belongs to that user.
-- Idempotency-Key is required. Uniqueness is `(user_id, idempotency_key)`, not the key alone. A repeat returns the original event and does not write a second event or outbox row, even if the body differs. This is stricter than a single global unique column.
+- Idempotency-Key is required. Uniqueness is `(user_id, idempotency_key)`, not the key alone. A repeat with the same body returns the original event. D21 changes a different body to 409.
 - `occurredAt` is stored as `timestamptz` in UTC. It may be up to 2 minutes ahead of the server clock and no more than 7 days old.
 - The event row and the outbox row commit in one transaction. The publisher runs every 2 seconds in its own transaction, locks unpublished rows with `FOR UPDATE SKIP LOCKED`, and sets `published_at` only for entries EventBridge accepts. A thrown `PutEvents` rolls the publisher transaction back, so a crash mid-publish leaves the rows unpublished. Delivery is at-least-once. Phase 4 Lambdas dedupe by `eventId`.
-- A streak day is the UTC calendar date of `occurredAt`. Identity has no team timezone, so Phase 4 must not invent a local zone. An event at 23:30 UTC and one at 00:30 UTC are different streak days even if they fall on the same local evening.
+- A streak day is the UTC calendar date of `occurredAt`. D21 makes that zone configurable and supersedes this bullet.
 - EventBridge endpoint, bus name, region, source, and detail-type are configuration. LocalStack dummy credentials `test`/`test` are placeholders for the local bus, not AWS keys.
 - `GET /events/me` returns only the caller's rows. `from` and `to` are inclusive UTC dates on `occurredAt`. `activityType` is a case-insensitive exact match.
+
+## D21 — Phase 3 follow-up
+
+- A repeated idempotency key with a different body returns 409. The same body returns the original event. A concurrent pair with the same key and body produces one row. The unique-constraint violation is caught and resolved to that result, not a 500.
+- `eventId` in the outbox payload is the activity row id chosen at insert. Republishing the same row sends that same payload. Lambdas can dedupe on it.
+- Each unpublished row has `attempts`, `next_attempt_at`, and `failed_at`. A failed entry backs off and is retried. After 5 attempts, or immediately when the payload is over 256 KB, the row is marked failed and one JSON line is logged: `{"event":"OutboxPublishFailed","outboxId":"...","attempts":N}`. A failed or backed-off row is not selected, so it does not block the rest of the batch. A thrown `PutEvents` still rolls back without incrementing attempts, so a crash is retried.
+- Each publish call sends at most 10 entries, which is EventBridge's `PutEvents` limit.
+- A scheduled cleanup deletes rows whose `published_at` is older than 7 days. Unpublished and failed rows stay.
+- `TEAMPULSE_STREAK_ZONE` selects the streak calendar, default `UTC`. A demo in India should set `Asia/Kolkata`. With UTC, an activity before 05:30 IST falls on the previous streak day.
+- `activityDate` is not in the `ActivityCompleted` payload. The schema sets `additionalProperties` to false and has no `activityDate` field, so adding it would fail the contract test. Proposed schema change, not applied: add optional `activityDate` as a `date` string, the calendar date of `occurredAt` in `TEAMPULSE_STREAK_ZONE`. Leave it optional so existing payloads stay valid. Phase 4 should not guess a zone until that field exists.

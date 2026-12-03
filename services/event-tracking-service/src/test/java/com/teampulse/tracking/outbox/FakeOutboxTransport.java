@@ -10,6 +10,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class FakeOutboxTransport implements OutboxTransport {
 
   private final List<UUID> attempts = new CopyOnWriteArrayList<>();
+  private final List<String> payloads = new CopyOnWriteArrayList<>();
   private volatile RuntimeException failure;
   private volatile List<Boolean> scripted;
   private volatile CountDownLatch entered;
@@ -18,6 +19,7 @@ public final class FakeOutboxTransport implements OutboxTransport {
 
   public void reset() {
     attempts.clear();
+    payloads.clear();
     failure = null;
     scripted = null;
     entered = null;
@@ -43,6 +45,10 @@ public final class FakeOutboxTransport implements OutboxTransport {
     return attempts;
   }
 
+  public List<String> payloads() {
+    return payloads;
+  }
+
   @Override
   public List<Boolean> send(List<OutboxEntity> rows) {
     if (entered != null && blockedOnce.compareAndSet(false, true)) {
@@ -61,7 +67,11 @@ public final class FakeOutboxTransport implements OutboxTransport {
       failure = null;
       throw thrown;
     }
-    rows.forEach(row -> attempts.add(row.getId()));
+    rows.forEach(
+        row -> {
+          attempts.add(row.getId());
+          payloads.add(row.getPayloadJson());
+        });
     List<Boolean> scriptedResult = scripted;
     scripted = null;
     if (scriptedResult != null) {

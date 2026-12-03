@@ -30,6 +30,7 @@ teampulse:
   tracking:
     occurred-at-future-tolerance: 2m
     occurred-at-max-age: 7d
+    streak-zone: ${TEAMPULSE_STREAK_ZONE:UTC}
   events:
     endpoint: ${EVENTBRIDGE_ENDPOINT:http://localhost:4566}
     bus-name: ${EVENTBRIDGE_BUS_NAME:teampulse-bus}
@@ -38,5 +39,9 @@ teampulse:
     detail-type: ActivityCompleted
     publish-delay-ms: 2000
     batch-size: 10
+    max-attempts: 5
+    retry-backoff: 2s
+    published-retention: 7d
+    cleanup-delay-ms: 3600000
     access-key: ${AWS_ACCESS_KEY_ID:test}
     secret-key: ${AWS_SECRET_ACCESS_KEY:test}

@@ -1,0 +1,4 @@
+ALTER TABLE outbox
+    ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0,
+    ADD COLUMN next_attempt_at TIMESTAMPTZ,
+    ADD COLUMN failed_at TIMESTAMPTZ;

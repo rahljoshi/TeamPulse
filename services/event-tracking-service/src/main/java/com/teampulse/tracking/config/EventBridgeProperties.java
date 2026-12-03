@@ -1,5 +1,6 @@
 package com.teampulse.tracking.config;
 
+import java.time.Duration;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 @ConfigurationProperties(prefix = "teampulse.events")
@@ -12,6 +13,9 @@ public class EventBridgeProperties {
   private String detailType = "";
   private int publishDelayMs = 2000;
   private int batchSize = 10;
+  private int maxAttempts = 5;
+  private Duration retryBackoff = Duration.ofSeconds(2);
+  private Duration publishedRetention = Duration.ofDays(7);
   private String accessKey = "";
   private String secretKey = "";
 
@@ -69,6 +73,30 @@ public class EventBridgeProperties {
 
   public void setBatchSize(int batchSize) {
     this.batchSize = batchSize;
+  }
+
+  public int getMaxAttempts() {
+    return maxAttempts;
+  }
+
+  public void setMaxAttempts(int maxAttempts) {
+    this.maxAttempts = maxAttempts;
+  }
+
+  public Duration getRetryBackoff() {
+    return retryBackoff;
+  }
+
+  public void setRetryBackoff(Duration retryBackoff) {
+    this.retryBackoff = retryBackoff;
+  }
+
+  public Duration getPublishedRetention() {
+    return publishedRetention;
+  }
+
+  public void setPublishedRetention(Duration publishedRetention) {
+    this.publishedRetention = publishedRetention;
   }
 
   public String getAccessKey() {

@@ -16,6 +16,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -75,19 +76,44 @@ public class EventService {
     }
     Optional<ActivityEventEntity> existing = events.findByUserIdAndIdempotencyKey(user.id(), key);
     if (existing.isPresent()) {
-      return new RecordResult(EventResponse.from(existing.get()), false);
+      return replay(existing.get(), request);
     }
     try {
       EventResponse created = transactions.execute(status -> insert(user, key, request, now));
       return new RecordResult(created, true);
-    } catch (DataIntegrityViolationException ex) {
-      return new RecordResult(
-          events
-              .findByUserIdAndIdempotencyKey(user.id(), key)
-              .map(EventResponse::from)
-              .orElseThrow(() -> ex),
-          false);
+    } catch (RuntimeException ex) {
+      if (!isUniqueViolation(ex)) {
+        throw ex;
+      }
+      return replay(
+          events.findByUserIdAndIdempotencyKey(user.id(), key).orElseThrow(() -> ex), request);
     }
+  }
+
+  private RecordResult replay(ActivityEventEntity existing, RecordEventRequest request) {
+    if (!sameRequest(existing, request)) {
+      throw new ApiException(HttpStatus.CONFLICT, "idempotency_conflict");
+    }
+    return new RecordResult(EventResponse.from(existing), false);
+  }
+
+  private static boolean sameRequest(ActivityEventEntity event, RecordEventRequest request) {
+    return event.getHabitId().equals(request.habitId())
+        && Objects.equals(event.getChallengeId(), request.challengeId())
+        && event.getActivityType().equals(request.activityType().trim())
+        && event.getValue().compareTo(request.value()) == 0
+        && event.getOccurredAt().equals(request.occurredAt());
+  }
+
+  private static boolean isUniqueViolation(Throwable error) {
+    Throwable current = error;
+    while (current != null) {
+      if (current instanceof DataIntegrityViolationException) {
+        return true;
+      }
+      current = current.getCause();
+    }
+    return false;
   }
 
   @Transactional(readOnly = true)
