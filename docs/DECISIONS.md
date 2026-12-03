@@ -268,5 +268,14 @@ Assumptions:
 - The org view needs the set of team ids. Scanning `TeamDailyAggregate` is not allowed. The analytics Lambda adds each team id to one item, `teamId=__registry__`, `sk=teams`, with a string set `teamIds`. The Insight Service loads that item with `GetItem` and then queries each team. The registry id is not a team, and it is not returned as a leaderboard or a user.
 - A missing `from` or `to` means the last 30 days through today UTC, inclusive. A window longer than 90 days is 400 `window_too_large`.
 - A manager may read only `teamId` from the JWT. A manager with no `teamId` is 403, as is an employee on the team or org endpoints. Admin may read any team and the org view.
-- `scripts/seed-insights.py` is a dev-only loader for local DynamoDB. It writes 14 days for Alpha (6 active members, shown) and Tiny (3, suppressed), plus one caller's streak and daily counts. It is not part of startup and must not be pointed at AWS.
+- `scripts/seed-insights.py` is a dev-only loader for local DynamoDB. It writes 14 days for Alpha and Tiny, plus one caller's streak and daily counts. It is not part of startup.
+
+## D28 — Phase 6 follow-up
+
+- The k check counts distinct people. The analytics Lambda writes `sk = {date}#ALL` on `TeamDailyAggregate`. Its `activeMembers` increases once per person per day, using the existing `TeamActiveMarker` (one marker per person and date, whatever the activity type). When `activityType` is omitted, team and org views use that row. A filtered view still uses `{date}#{activityType}`. The Insight Service does not read `TeamActiveMarker`.
+- Org totals add a team-day only when that team's own cohort is at least k. A suppressed team's counts are not in the org numbers, so they cannot be recovered by subtracting the visible teams.
+- `__registry__` is skipped when listing teams and is not a valid path id. A path `teamId` that is not a UUID is 400.
+- Every insight response sets `Cache-Control: no-store`. `from` after `to`, an unparseable date, and an `activityType` longer than 64 characters are 400.
+- The privacy scan walks the JSON. Seeded user ids, emails, and display names must be absent. So must any other UUID, except the `teamId` field, and any email-shaped string.
+- `scripts/seed-insights.py` alternates visible Alpha days (6 people) with suppressed ones (2) and always writes Tiny at 3. It exits if the endpoint host is not `localhost`, `127.0.0.1`, or `host.docker.internal`.
 

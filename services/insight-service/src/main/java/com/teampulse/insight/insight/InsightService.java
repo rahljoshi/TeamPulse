@@ -104,6 +104,7 @@ public class InsightService {
     if (user.role() == Role.MANAGER && (user.teamId() == null || !user.teamId().equals(teamId))) {
       throw forbidden();
     }
+    checkActivity(activityType);
     Window window = window(from, to);
     return aggregate(List.of(teamId.toString()), window, activityType, teamId.toString());
   }
@@ -113,6 +114,7 @@ public class InsightService {
     if (user.role() != Role.ADMIN) {
       throw forbidden();
     }
+    checkActivity(activityType);
     Window window = window(from, to);
     Map<String, AttributeValue> registry =
         dynamo.get(
@@ -163,15 +165,21 @@ public class InsightService {
         }
         String date = sk.substring(0, hash);
         String activity = sk.substring(hash + 1);
-        if (activityType != null
-            && !activityType.isBlank()
-            && !activity.equalsIgnoreCase(activityType.trim())) {
+        boolean allActivities = activityType == null || activityType.isBlank();
+        if (allActivities != "ALL".equals(activity)) {
           continue;
         }
-        buckets
-            .computeIfAbsent(date + "#" + activity, key -> new Bucket(date, activity))
-            .add(
-                number(row, "totalCount"), number(row, "totalValue"), number(row, "activeMembers"));
+        if (!allActivities && !activity.equalsIgnoreCase(activityType.trim())) {
+          continue;
+        }
+        BigDecimal members = number(row, "activeMembers");
+        boolean teamSuppressed =
+            members.compareTo(BigDecimal.valueOf(properties.getMinCohortSize())) < 0;
+        Bucket bucket =
+            buckets.computeIfAbsent(date + "#" + activity, key -> new Bucket(date, activity));
+        if (teamId != null || !teamSuppressed) {
+          bucket.add(number(row, "totalCount"), number(row, "totalValue"), members);
+        }
       }
     }
     List<DayInsight> days = new ArrayList<>();
@@ -212,6 +220,12 @@ public class InsightService {
         summary,
         anyShown ? new Totals(totalCount, totalValue) : null,
         days);
+  }
+
+  private static void checkActivity(String activityType) {
+    if (activityType != null && activityType.trim().length() > 64) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "validation");
+    }
   }
 
   private Window window(LocalDate from, LocalDate to) {

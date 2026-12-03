@@ -2,6 +2,7 @@ package com.teampulse.insight;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -135,7 +136,7 @@ class InsightIntegrationTest {
               "value",
               AttributeValue.fromN("8")));
       aggregate(dynamo, ALPHA, day, "6", "12", "18");
-      aggregate(dynamo, TINY, day, "3", "3", "3");
+      aggregate(dynamo, TINY, day, "3", "77", "88");
       aggregate(dynamo, BETA, day, "6", "7", "7");
       put(
           dynamo,
@@ -161,7 +162,10 @@ class InsightIntegrationTest {
                           ":teams",
                           AttributeValue.fromSs(
                               java.util.List.of(
-                                  ALPHA.toString(), TINY.toString(), BETA.toString())))));
+                                  ALPHA.toString(),
+                                  TINY.toString(),
+                                  BETA.toString(),
+                                  "__registry__")))));
     }
   }
 
@@ -243,9 +247,35 @@ class InsightIntegrationTest {
                     .getContentAsString())
             .toString();
     for (String body : new String[] {teamBody, orgBody}) {
-      assertThat(body).doesNotContain("userId", "email", "displayName", "hash");
-      assertThat(body)
-          .doesNotContain(EMPLOYEE.toString(), OTHER_USER.toString(), EMAIL, DISPLAY_NAME, HASH);
+      assertAbsentIdentifiers(json.readTree(body));
+    }
+  }
+
+  private static void assertAbsentIdentifiers(JsonNode node) {
+    if (node.isObject()) {
+      node.fieldNames()
+          .forEachRemaining(
+              name -> {
+                assertThat(name).doesNotContain("userId", "email", "displayName", "hash");
+                JsonNode child = node.get(name);
+                if ("teamId".equals(name) && child.isTextual()) {
+                  return;
+                }
+                assertAbsentIdentifiers(child);
+              });
+      return;
+    }
+    if (node.isArray()) {
+      node.forEach(InsightIntegrationTest::assertAbsentIdentifiers);
+      return;
+    }
+    if (node.isTextual()) {
+      String text = node.asText();
+      assertThat(text)
+          .doesNotContain(EMAIL, DISPLAY_NAME, HASH, EMPLOYEE.toString(), OTHER_USER.toString());
+      assertThat(text).doesNotMatch("(?i).*[a-z0-9._%+-]+@[a-z0-9.-]+\\.[a-z]{2,}.*");
+      assertThat(text)
+          .doesNotMatch("(?i).*[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}.*");
     }
   }
 
@@ -267,6 +297,104 @@ class InsightIntegrationTest {
     assertThat(tree.get("streaks")).hasSize(1);
     assertThat(tree.get("streaks").get(0).get("currentStreak").asInt()).isEqualTo(4);
     assertThat(tree.get("days").get(0).get("count").asInt()).isEqualTo(2);
+  }
+
+  @Test
+  void threeUsersOnTwoTypesAreSuppressedAndFiveAreNot() throws Exception {
+    UUID small = UUID.fromString("10000000-0000-4000-8000-000000000077");
+    UUID large = UUID.fromString("10000000-0000-4000-8000-000000000078");
+    try (DynamoDbClient dynamo = client()) {
+      dayRows(dynamo, small, "3", "6");
+      dayRows(dynamo, large, "5", "8");
+    }
+    JsonNode suppressed = team(MANAGER, "ADMIN", null, small);
+    assertThat(suppressed.get("allSuppressed").asBoolean()).isTrue();
+    assertThat(suppressed.toString()).doesNotContain("\"totalCount\"");
+    JsonNode shown = team(MANAGER, "ADMIN", null, large);
+    assertThat(shown.get("allSuppressed").asBoolean()).isFalse();
+    assertThat(shown.get("totals").get("totalCount").decimalValue()).isEqualByComparingTo("8");
+    assertThat(shown.get("days").get(0).get("activeMembers").decimalValue())
+        .isEqualByComparingTo("5");
+  }
+
+  @Test
+  void orgTotalsLeaveOutSuppressedTeamDays() throws Exception {
+    JsonNode body =
+        json.readTree(
+            mockMvc
+                .perform(
+                    get("/insights/org")
+                        .param("from", day())
+                        .param("to", day())
+                        .header("Authorization", bearer(MANAGER, "ADMIN", null)))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andReturn()
+                .getResponse()
+                .getContentAsString());
+    assertThat(body.get("totals").get("totalCount").decimalValue()).isEqualByComparingTo("19");
+    assertThat(body.toString()).doesNotContain("77", "88", "__registry__");
+  }
+
+  @Test
+  void registryIsNotATeamAndABadTeamIdIsRejected() throws Exception {
+    mockMvc
+        .perform(
+            get("/insights/team/not-a-uuid")
+                .header("Authorization", bearer(MANAGER, "ADMIN", null)))
+        .andExpect(status().isBadRequest())
+        .andExpect(header().string("Cache-Control", "no-store"));
+    mockMvc
+        .perform(
+            get("/insights/team/__registry__")
+                .header("Authorization", bearer(MANAGER, "ADMIN", null)))
+        .andExpect(status().isBadRequest());
+    String org =
+        mockMvc
+            .perform(
+                get("/insights/org")
+                    .param("from", day())
+                    .param("to", day())
+                    .header("Authorization", bearer(MANAGER, "ADMIN", null)))
+            .andExpect(status().isOk())
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+    assertThat(org).doesNotContain("__registry__");
+  }
+
+  @Test
+  void insightResponsesAreNotStored() throws Exception {
+    mockMvc
+        .perform(get("/insights/me").header("Authorization", bearer(EMPLOYEE, "EMPLOYEE", ALPHA)))
+        .andExpect(status().isOk())
+        .andExpect(header().string("Cache-Control", "no-store"));
+  }
+
+  @Test
+  void dateOrderTypeAndFormatAreValidated() throws Exception {
+    mockMvc
+        .perform(
+            get("/insights/team/" + ALPHA)
+                .param("from", LocalDate.now(ZoneOffset.UTC).plusDays(1).toString())
+                .param("to", day())
+                .header("Authorization", bearer(MANAGER, "MANAGER", ALPHA)))
+        .andExpect(status().isBadRequest());
+    mockMvc
+        .perform(
+            get("/insights/team/" + ALPHA)
+                .param("from", "yesterday")
+                .param("to", day())
+                .header("Authorization", bearer(MANAGER, "MANAGER", ALPHA)))
+        .andExpect(status().isBadRequest());
+    mockMvc
+        .perform(
+            get("/insights/team/" + ALPHA)
+                .param("from", day())
+                .param("to", day())
+                .param("activityType", "R".repeat(65))
+                .header("Authorization", bearer(MANAGER, "MANAGER", ALPHA)))
+        .andExpect(status().isBadRequest());
   }
 
   @Test
@@ -296,6 +424,31 @@ class InsightIntegrationTest {
     return json.readTree(result.getResponse().getContentAsString());
   }
 
+  private static void dayRows(
+      DynamoDbClient dynamo, UUID team, String allMembers, String allCount) {
+    putSlice(dynamo, team, "ALL", allMembers, allCount);
+    putSlice(dynamo, team, "RUN", "3", "3");
+    putSlice(dynamo, team, "WALK", "3", "3");
+  }
+
+  private static void putSlice(
+      DynamoDbClient dynamo, UUID team, String activity, String members, String count) {
+    put(
+        dynamo,
+        "TeamDailyAggregate",
+        Map.of(
+            "teamId",
+            AttributeValue.fromS(team.toString()),
+            "sk",
+            AttributeValue.fromS(day() + "#" + activity),
+            "activeMembers",
+            AttributeValue.fromN(members),
+            "totalCount",
+            AttributeValue.fromN(count),
+            "totalValue",
+            AttributeValue.fromN(count)));
+  }
+
   private static void aggregate(
       DynamoDbClient dynamo, UUID team, String day, String members, String count, String value) {
     put(
@@ -305,7 +458,7 @@ class InsightIntegrationTest {
             "teamId",
             AttributeValue.fromS(team.toString()),
             "sk",
-            AttributeValue.fromS(day + "#RUN"),
+            AttributeValue.fromS(day + "#ALL"),
             "activeMembers",
             AttributeValue.fromN(members),
             "totalCount",

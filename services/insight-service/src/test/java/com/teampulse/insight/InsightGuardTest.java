@@ -33,7 +33,9 @@ class InsightGuardTest {
     }
     JsonNode tree = new ObjectMapper().readTree(policy.toFile());
     String raw = tree.toString();
-    assertThat(raw).doesNotContain("Scan", "TeamActiveMarker");
+    assertThat(raw)
+        .doesNotContain(
+            "Scan", "TeamActiveMarker", "PutItem", "UpdateItem", "DeleteItem", "BatchWriteItem");
     JsonNode actions = tree.get("Statement").get(0).get("Action");
     assertThat(actions).hasSize(2);
     assertThat(actions.get(0).asText()).isEqualTo("dynamodb:Query");

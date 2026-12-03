@@ -113,6 +113,20 @@ def _team_totals(event_id, detail, day):
                         },
                     }
                 },
+                {
+                    "Update": {
+                        "TableName": os.environ["TEAM_DAILY_AGGREGATE_TABLE"],
+                        "Key": {
+                            "teamId": {"S": detail["teamId"]},
+                            "sk": {"S": f"{day}#ALL"},
+                        },
+                        "UpdateExpression": "ADD totalCount :one, totalValue :val",
+                        "ExpressionAttributeValues": {
+                            ":one": {"N": "1"},
+                            ":val": {"N": str(detail["value"])},
+                        },
+                    }
+                },
             ]
         )
     except ClientError as ex:
@@ -152,6 +166,17 @@ def _active_member(event_id, detail, day):
                         "Key": {
                             "teamId": {"S": detail["teamId"]},
                             "sk": {"S": f"{day}#{detail['activityType']}"},
+                        },
+                        "UpdateExpression": "ADD activeMembers :one",
+                        "ExpressionAttributeValues": {":one": {"N": "1"}},
+                    }
+                },
+                {
+                    "Update": {
+                        "TableName": os.environ["TEAM_DAILY_AGGREGATE_TABLE"],
+                        "Key": {
+                            "teamId": {"S": detail["teamId"]},
+                            "sk": {"S": f"{day}#ALL"},
                         },
                         "UpdateExpression": "ADD activeMembers :one",
                         "ExpressionAttributeValues": {":one": {"N": "1"}},

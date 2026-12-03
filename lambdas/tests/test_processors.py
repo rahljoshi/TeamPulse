@@ -22,7 +22,11 @@ def _streak_item():
 
 def _aggregate():
     items = boto3.resource("dynamodb").Table("TeamDailyAggregate").scan()["Items"]
-    return [item for item in items if item.get("teamId") != "__registry__"]
+    return [
+        item
+        for item in items
+        if item.get("teamId") != "__registry__" and not str(item.get("sk", "")).endswith("#ALL")
+    ]
 
 
 def _capture(monkeypatch):
@@ -128,6 +132,39 @@ def test_team_daily_aggregate_has_no_user_identifiers(aws_tables, monkeypatch):
     )["Item"]
     assert TEAM in registry["teamIds"]
     assert USER not in registry["teamIds"]
+
+
+def test_all_activities_row_counts_distinct_people(aws_tables, monkeypatch):
+    _capture(monkeypatch)
+    day = "2026-12-02"
+    users = [
+        "00000000-0000-4000-8000-000000000031",
+        "00000000-0000-4000-8000-000000000032",
+        "00000000-0000-4000-8000-000000000033",
+    ]
+    for index, user in enumerate(users):
+        run_both(
+            activity(
+                f"00000000-0000-4000-8000-0000000001{index}1",
+                user,
+                TEAM,
+                day,
+                activity_date=day,
+            )
+        )
+        walk = activity(
+            f"00000000-0000-4000-8000-0000000001{index}2",
+            user,
+            TEAM,
+            day,
+            activity_date=day,
+        )
+        walk["activityType"] = "WALK"
+        run_both(walk)
+    rows = boto3.resource("dynamodb").Table("TeamDailyAggregate").scan()["Items"]
+    all_row = next(row for row in rows if row["sk"] == f"{day}#ALL")
+    assert int(all_row["activeMembers"]) == 3
+    assert int(all_row["totalCount"]) == 6
 
 
 def test_same_day_gap_and_older_event(aws_tables, monkeypatch):
